@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { toSignal, hmsCode, feedingTray } from '../lib/probes/bambu.js';
+import { toSignal, hmsCode, feedingTray, cidrHosts, lanHosts, sweep, resolveHost } from '../lib/probes/bambu.js';
 
 const load = (n) => JSON.parse(fs.readFileSync(new URL(`./fixtures/bambu-${n}.json`, import.meta.url), 'utf8')).print;
 const live = { connected: true, seenAt: 1, startedAt: 0, finishedAt: null, error: null };
@@ -62,4 +62,47 @@ test('bambu: HMS attr/code → wiki code + severity; only fatal bumps the row', 
   const fatal = { ...p, hms: [{ attr: 83887616, code: 0x00010001 }] };
   assert.equal(toSignal('h2c', fatal, live).state, 'alarm');
   assert.equal(toSignal('h2c', fatal, live).detail, 'HMS 0500_0600_0001_0001');
+});
+
+test('bambu: a printer is its serial: sweep ranges come from the LAN, never tailscale or docker', () => {
+  assert.deepEqual(cidrHosts('192.168.4.246/30'), ['192.168.4.245', '192.168.4.246']);
+  const lan = cidrHosts('192.168.4.246/22');
+  assert.equal(lan.length, 1022);
+  assert.equal(lan[0], '192.168.4.1');
+  assert.equal(lan.at(-1), '192.168.7.254');
+  assert.deepEqual(cidrHosts('100.64.0.9/32'), [], 'a tailscale /32 has nothing to sweep');
+  assert.deepEqual(cidrHosts('172.17.0.1/16'), [], 'a /16 is too big to sweep');
+  const ifaces = {
+    lo: [{ family: 'IPv4', internal: true, cidr: '127.0.0.1/8' }],
+    eth: [{ family: 'IPv4', internal: false, cidr: '10.0.0.5/30' }, { family: 'IPv6', internal: false, cidr: 'fe80::1/64' }],
+    ts: [{ family: 'IPv4', internal: false, cidr: '100.64.0.9/32' }],
+    docker0: [{ family: 'IPv4', internal: false, cidr: '172.17.0.1/16' }],
+  };
+  assert.deepEqual(lanHosts(undefined, ifaces), ['10.0.0.5', '10.0.0.6']);
+  assert.deepEqual(lanHosts(['10.9.9.0/30'], ifaces), ['10.9.9.1', '10.9.9.2'], 'configured ranges win');
+});
+
+test('bambu: sweep asks every host with the port open who it is', async () => {
+  const lan = { '10.0.0.7': 'SERIAL-A', '10.0.0.9': 'SERIAL-B', '10.0.0.3': null /* open, not a printer */ };
+  const asked = [];
+  const found = await sweep(cidrHosts('10.0.0.0/28'), {
+    isOpen: async (h) => h in lan,
+    identify: async (h) => { asked.push(h); return lan[h]; },
+  });
+  assert.deepEqual(Object.fromEntries(found), { 'SERIAL-A': '10.0.0.7', 'SERIAL-B': '10.0.0.9' });
+  assert.deepEqual(asked.sort(), ['10.0.0.3', '10.0.0.7', '10.0.0.9'], 'closed hosts are never asked');
+});
+
+test('bambu: the address must prove the serial; a moved printer is found, a stranger is never used', async () => {
+  const at = { '10.0.0.7': 'SERIAL-A', '10.0.0.8': 'SOMEBODY-ELSE' };
+  const identify = async (h) => at[h] ?? null;
+  const located = [];
+  const locate = async (s) => { located.push(s); return s === 'SERIAL-A' ? '10.0.0.7' : null; };
+  assert.equal(await resolveHost('SERIAL-A', ['10.0.0.7'], { identify, locate }), '10.0.0.7');
+  assert.deepEqual(located, [], 'still where it was: no sweep');
+  assert.equal(await resolveHost('SERIAL-A', ['10.0.0.20', '10.0.0.7'], { identify, locate }), '10.0.0.7', 'second candidate (the config) proves itself');
+  assert.equal(await resolveHost('SERIAL-A', ['10.0.0.20'], { identify, locate }), '10.0.0.7', 'gone from its address: located');
+  assert.equal(await resolveHost('SERIAL-A', ['10.0.0.8'], { identify, locate }), '10.0.0.7', 'address reused by another device: located');
+  assert.equal(await resolveHost('SERIAL-A', [undefined], { identify, locate }), '10.0.0.7', 'no address configured: located');
+  assert.equal(await resolveHost('SERIAL-Z', ['10.0.0.8'], { identify, locate }), null, 'not on the LAN: nothing, and not the stranger');
 });
