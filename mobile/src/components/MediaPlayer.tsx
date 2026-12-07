@@ -35,7 +35,17 @@ export function AudioPlayer({ uri, name }: { uri: string; name: string }) {
   const styles = useStyles(makeStyles);
   const player = useAudioPlayer({ uri });
   const status = useAudioPlayerStatus(player);
-  useEffect(() => () => player.pause(), [player]);
+  // expo-audio releases the native player in its own unmount cleanup, which runs
+  // before this one: pausing a released player throws, and that took the app
+  // down on back. Release already stops playback; this is for a player swap.
+  useEffect(
+    () => () => {
+      try {
+        player.pause();
+      } catch {}
+    },
+    [player],
+  );
   const dur = status.duration || 0;
   const pos = status.currentTime || 0;
   const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
