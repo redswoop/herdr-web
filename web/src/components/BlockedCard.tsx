@@ -32,9 +32,12 @@ export function BlockedCard({
     }
   };
 
-  const btn = (id: string, label: string, body: AnswerBody, desc?: string, cls?: string) => (
+  // `n`: the number this option carries on the prompt itself. With focus on
+  // the card, that digit answers it (focus.ts).
+  const btn = (id: string, label: string, body: AnswerBody, desc?: string, cls?: string, n?: string) => (
     <button
       key={id}
+      data-n={n}
       className={`option ${cls ?? ''} ${busy === id ? 'busy' : ''}`}
       disabled={busy !== null}
       onClick={() => answer(id, body)}
@@ -48,8 +51,8 @@ export function BlockedCard({
     id: string,
     label: string,
     keys: string[],
-    { desc, expect, cls }: { desc?: string; expect?: string | null; cls?: string } = {},
-  ) => btn(id, label, { keys, expect: expect ?? null }, desc, cls);
+    { desc, expect, cls, hot = true }: { desc?: string; expect?: string | null; cls?: string; hot?: boolean } = {},
+  ) => btn(id, label, { keys, expect: expect ?? null }, desc, cls, hot && keys.length === 1 && /^\d$/.test(keys[0]) ? keys[0] : undefined);
 
   if (ctx.kind === 'ask') {
     // both claude and grok menus select AND submit on the digit alone
@@ -64,6 +67,8 @@ export function BlockedCard({
               opt(`${qi}:${i}`, o.label, [String(i + 1)], {
                 desc: o.description,
                 expect: o.label.slice(0, 30),
+                // several questions share the digits: no hotkeys then
+                hot: ctx.questions.length === 1,
               }),
             )}
             {q.multiSelect && (
@@ -106,7 +111,7 @@ export function BlockedCard({
             .filter((o) => !o.input)
             .map((o) =>
               byNav
-                ? btn(String(o.n), `${o.selected ? '❯ ' : ''}${o.label}`, { option: o.n }, o.description)
+                ? btn(String(o.n), `${o.selected ? '❯ ' : ''}${o.label}`, { option: o.n }, o.description, undefined, String(o.n))
                 : opt(String(o.n), `${o.selected ? '❯ ' : ''}${o.label}`, [String(o.n)], {
                     desc: o.description,
                     expect: o.label.slice(0, 30),
@@ -162,6 +167,7 @@ export function BlockedCard({
               { option: o.n },
               o.description,
               /^(yes|approve)/i.test(o.label) ? 'confirm' : /^(no|quit)/i.test(o.label) ? 'deny' : '',
+              String(o.n),
             ),
           )}
           <textarea

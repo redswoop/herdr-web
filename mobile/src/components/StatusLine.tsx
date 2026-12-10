@@ -7,11 +7,12 @@
    so the row still truncates as one line on a narrow phone. The header's
    status pill opens the session sheet here too (new · rewind · resume), so
    every header control shares one skinned bottom sheet. */
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -68,6 +69,7 @@ export function StatusLine({
   // a session-wide verb (/clear) is one mis-tap from losing the context: the
   // first tap arms the row, the second fires — no system alert
   const [armed, setArmed] = useState<string | null>(null);
+  const picks = useRef<ScrollView>(null);
   const byVerb = new Map(commands.map((c) => [c.verb, c]));
   const lifecycle = commands.filter((c) => ['new', 'rewind', 'resume'].includes(c.verb));
 
@@ -182,19 +184,25 @@ export function StatusLine({
             <View style={styles.sheet}>
               <Text style={styles.sheetName}>{picker.label}</Text>
               {!!picker.desc && <Text style={styles.sheetDesc}>{picker.desc}</Text>}
-              {picker.values?.map((v) => {
-                const on = v === cur;
-                return (
-                  <Pressable
-                    key={v}
-                    style={[styles.pick, on && { backgroundColor: alpha(t.colors.accent, 0.1) }]}
-                    onPress={() => (on ? close() : void fire(picker, v))}
-                  >
-                    <View style={[styles.pickMark, on && styles.pickMarkOn]} />
-                    <Text style={[styles.pickName, on && styles.pickNameOn]}>{v}</Text>
-                  </Pressable>
-                );
-              })}
+              {/* a model list (pi's is the whole models-store) outgrows the
+                  screen: the name stays put, the values scroll under it */}
+              <ScrollView ref={picks} style={styles.picks}>
+                {picker.values?.map((v) => {
+                  const on = v === cur;
+                  return (
+                    <Pressable
+                      key={v}
+                      style={[styles.pick, on && { backgroundColor: alpha(t.colors.accent, 0.1) }]}
+                      onPress={() => (on ? close() : void fire(picker, v))}
+                      // open on the current value, not on the top of the list
+                      onLayout={on ? (e) => picks.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 96), animated: false }) : undefined}
+                    >
+                      <View style={[styles.pickMark, on && styles.pickMarkOn]} />
+                      <Text style={[styles.pickName, on && styles.pickNameOn]}>{v}</Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
           )}
           {pop === 'ctx' && (
@@ -295,7 +303,12 @@ const makeStyles = (t: Tokens) =>
       borderColor: t.cyber ? alpha(t.colors.accent, 0.4) : t.colors.hairline,
       ...t.boxGlow(t.colors.accent, 24, 0.35),
       overflow: 'hidden',
+      // never taller than the window it sits in (keyboard padding included)
+      flexShrink: 1,
+      maxHeight: '80%',
     },
+    // content-sized until the sheet hits its cap, then it scrolls
+    picks: { flexGrow: 0 },
     sheetName: {
       ...t.font(t.cyber ? 'display' : 'ui', '700'),
       ...t.hud,

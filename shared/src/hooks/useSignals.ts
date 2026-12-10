@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeSignal } from '../normalize-signal';
 import { apiUrl, errorOf, getServers, post, type ServerConf } from '../api';
 import { getPlatform, type Platform, type SseClient } from '../platform';
 import type { Signal, SignalSnapshot } from '../types';
 
+const RECYCLE_MS = 10 * 60_000;
 const EMPTY: SignalSnapshot = { signals: [], sources: [], updatedAt: 0 };
 
 /**
@@ -24,13 +26,23 @@ function connectHost(server: ServerConf, platform: Platform, emit: (snap: Signal
       open();
     }, ms);
   };
+  let openedAt = 0;
   const open = () => {
     es?.close();
+    openedAt = Date.now();
     es = platform.openSse(url);
     es.addEventListener('signals', (e) => {
       if (!alive) return;
       lastMsg = Date.now();
-      emit(JSON.parse((e as MessageEvent).data) as SignalSnapshot, true);
+      // one unparseable or misshapen frame must not take the stream (or the page) down
+      let snap: SignalSnapshot;
+      try {
+        const j = JSON.parse((e as MessageEvent).data) as SignalSnapshot;
+        snap = { ...j, signals: (Array.isArray(j?.signals) ? j.signals : []).map(normalizeSignal).filter((x): x is Signal => !!x) };
+      } catch {
+        return;
+      }
+      emit(snap, true);
     });
     es.addEventListener('ping', () => {
       lastMsg = Date.now();
@@ -54,6 +66,11 @@ function connectHost(server: ServerConf, platform: Platform, emit: (snap: Signal
       es?.close();
       es = null;
       schedule(0);
+    } else if (es && !es.isClosed() && Date.now() - openedAt > RECYCLE_MS) {
+      // react-native-sse reads xhr.responseText, which keeps every byte the
+      // connection ever carried: a fresh stream now and then gives it back.
+      // The new one opens with a full snapshot, so nothing is shown stale.
+      open();
     }
   }, 5000);
   const offWake = platform.onWake(() => {

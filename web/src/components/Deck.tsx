@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import type { FaceBlock } from '@herdr/shared';
 import { attentionRows, staleRows, toneOf, TONE_GLYPH } from '@herdr/shared';
 import { AttentionRow, LogTail } from './AttentionRow';
 import { useSeen } from '../hooks/useSeen';
@@ -398,6 +399,146 @@ function ServicesTile({ list }: { list: Signal[] }) {
 
 // ---------- the deck: one btop row, attention lines, detail on demand ----------
 
+
+export const HOLDER: Record<string, { glyph: string; label: string }> = {
+  you: { glyph: '✋', label: 'your move' },
+  agent: { glyph: '▶', label: 'agent is on it' },
+  external: { glyph: '⏳', label: 'waiting on someone else' },
+};
+export const daysTo = (date: string) => Math.ceil((Date.parse(`${date}T12:00:00`) - Date.now()) / 86_400_000);
+export const md = (date: string) => { const [, m, d] = date.split('-'); return `${+m}/${+d}`; };
+
+/** one block, small (in the chip) or full (in the panel) */
+export function FaceBlockView({ b, full }: { b: FaceBlock; full?: boolean }) {
+  if (b.t === 'split') {
+    const total = b.parts.reduce((n, p) => n + Math.max(0, p.amount), 0) || 1;
+    return (
+      <div className={`fb fb-split ${full ? 'full' : ''}`}>
+        {full && b.label && <div className="fb-label sub">{b.label}</div>}
+        <span className="fb-splitbar">
+          {b.parts.map((p, i) => <span key={i} className={`st-${p.state ?? 'idle'}`} style={{ flexGrow: Math.max(0.04 * total, p.amount) }} title={`${p.label}: ${p.text ?? p.amount}`} />)}
+        </span>
+        {full ? (
+          <ul className="fb-legend">{b.parts.map((p, i) => <li key={i} className={`st-${p.state ?? 'idle'}`}><i /><b>{p.text ?? p.amount}</b> <span className="sub">{p.label}</span></li>)}</ul>
+        ) : (
+          <span className="fb-fig">{b.parts[0]?.text}<span className="sub"> {b.parts[0]?.label}</span></span>
+        )}
+      </div>
+    );
+  }
+  if (b.t === 'steps') {
+    const done = b.at >= b.steps.length;
+    return (
+      <div className={`fb fb-steps ${full ? 'full' : ''}`}>
+        {full && b.label && <div className="fb-label sub">{b.label}</div>}
+        <span className="fb-stepper">
+          {b.steps.map((st, i) => (
+            <span key={i} className={`fb-step ${i < b.at ? 'past' : i === b.at ? 'now' : 'next'}`} title={st}>
+              <i />{full && <em>{st}</em>}
+            </span>
+          ))}
+        </span>
+        {!full && <span className="fb-fig">{done ? 'done' : b.steps[b.at]}<span className="sub"> {Math.min(b.at + 1, b.steps.length)}/{b.steps.length}</span></span>}
+        {full && b.note && <div className="fb-note sub">{b.note}</div>}
+      </div>
+    );
+  }
+  if (b.t === 'segs') {
+    const cells = b.items.flatMap((it, i) => Array.from({ length: Math.min(it.n ?? 1, 12) }, (_, k) => ({ it, id: `${i}-${k}` }))).slice(0, 24);
+    return (
+      <div className={`fb fb-segs ${full ? 'full' : ''}`}>
+        {full && b.label && <div className="fb-label sub">{b.label}</div>}
+        <span className="fb-segbar">{cells.map((c) => <span key={c.id} className={`st-${c.it.state ?? 'idle'}`} title={c.it.label} />)}</span>
+        {full ? (
+          <ul className="fb-legend">{b.items.map((it, i) => <li key={i} className={`st-${it.state ?? 'idle'}`}><i />{(it.n ?? 1) > 1 && <b>{it.n}</b>} <span>{it.label}</span></li>)}</ul>
+        ) : (
+          <span className="fb-fig sub">{b.items.filter((it) => it.state === 'ok').reduce((n, it) => n + (it.n ?? 1), 0)}/{b.items.reduce((n, it) => n + (it.n ?? 1), 0)}</span>
+        )}
+      </div>
+    );
+  }
+  if (b.t === 'links') {
+    return full ? (
+      <div className="fb fb-links full">
+        {b.label && <div className="fb-label sub">{b.label}</div>}
+        <ul className="fb-legend">
+          {b.items.map((it, i) => (
+            <li key={i} className={`st-${it.state ?? 'idle'}`}><i />{it.href ? <a href={it.href} target="_blank" rel="noreferrer">{it.label} ↗</a> : <span>{it.label}</span>} {it.sub && <span className="sub">{it.sub}</span>}</li>
+          ))}
+        </ul>
+      </div>
+    ) : (
+      <div className="fb fb-links">
+        <span className="fb-segbar dots">{b.items.map((it, i) => <span key={i} className={`st-${it.state ?? 'idle'}`} title={`${it.label}${it.sub ? `: ${it.sub}` : ''}`} />)}</span>
+        <span className="fb-fig sub">{b.items.filter((it) => it.state === 'ok').length}/{b.items.length} up</span>
+      </div>
+    );
+  }
+  if (b.t === 'heads') {
+    return full ? (
+      <ol className="fb fb-heads full">
+        {b.items.map((it, i) => (
+          <li key={i}>{it.href ? <a href={it.href} target="_blank" rel="noreferrer">{it.label}</a> : <span>{it.label}</span>}{it.sub && <div className="sub">{it.sub}</div>}</li>
+        ))}
+      </ol>
+    ) : (
+      <div className="fb fb-heads"><span className="fb-fig">{b.items.length}<span className="sub"> headlines</span></span></div>
+    );
+  }
+  return null;
+}
+
+function TrackChip({ t, open, onToggle }: { t: Signal; open: boolean; onToggle: () => void }) {
+  const f = t.face;
+  const holder = f?.holder ? HOLDER[f.holder] : null;
+  const days = f?.due?.date ? daysTo(f.due.date) : null;
+  return (
+    <button
+      className={`scell tcell st-${t.state} ${toneOf(t.state) ? '' : 'rest'} ${open ? 'open' : ''}`}
+      onClick={onToggle}
+      aria-expanded={open}
+      title={f?.why ? `overseer: ${f.why}` : t.detail}
+    >
+      <span className="tcell-top">
+        <span className="tcell-name">{t.title}</span>
+        {holder && <span className="tcell-holder" title={holder.label}>{holder.glyph}</span>}
+        {f?.blocks[0] ? <FaceBlockView b={f.blocks[0]} /> : t.total ? <span className="scell-n">{t.done ?? 0}/{t.total}</span> : null}
+        {days != null && f?.due && (
+          <span className={`tcell-due ${days <= 7 ? 'soon' : days <= 21 ? 'near' : ''}`} title={f.due.label}>{md(f.due.date)} · {days}d</span>
+        )}
+      </span>
+      <span className="tcell-next">{f?.next ?? t.detail}</span>
+    </button>
+  );
+}
+
+function TrackPanel({ t, onSelect }: { t: Signal; onSelect: (paneId: string) => void }) {
+  const f = t.face;
+  const holder = f?.holder ? HOLDER[f.holder] : null;
+  return (
+    <div className="track-panel">
+      <Tile title={t.title} state={t.state} right={[holder?.label, f?.asOf, t.host].filter(Boolean).join(' · ')}>
+        <div className="stile-answer">{f?.next ?? t.detail}</div>
+        {f ? (
+          <div className="fb-grid">{f.blocks.map((b, i) => <FaceBlockView key={i} b={b} full />)}</div>
+        ) : (
+          <ItemList items={t.items ?? []} max={12} />
+        )}
+        {f?.why && <div className="fb-why sub">overseer: {f.why}</div>}
+        {f?.sources?.length ? (
+          <details className="stile-more">
+            <summary className="sub">{f.sources.length} sources</summary>
+            <ul className="fb-sources">{f.sources.map((src, i) => <li key={i}><span>{src.label}</span> <code>{src.ref}</code></li>)}</ul>
+          </details>
+        ) : null}
+        {t.attach?.paneId && (
+          <button className="ghost track-open" onClick={() => onSelect(t.attach!.paneId!)}>open the session →</button>
+        )}
+      </Tile>
+    </div>
+  );
+}
+
 type Section = 'jobs' | 'disk' | 'compute' | 'downloads' | 'printers' | 'services';
 const OPEN_KEY = 'herdr.deckOpen';
 const loadOpen = (): Section | null => {
@@ -438,14 +579,29 @@ export function Deck({
   act: (key: string, action: string) => Promise<unknown>;
 }) {
   const [open, setOpen] = useState<Section | null>(loadOpen);
-  const toggle = (s: Section) => setOpen((cur) => {
+  // one tracker open at a time, shown right under its own row; a tracker and
+  // a strip section are never open together
+  const [openTrack, setOpenTrack] = useState<string | null>(null);
+  const toggle = (s: Section) => { setOpenTrack(null); toggleSection(s); };
+  const toggleTrack = (key: string) => {
+    setOpenTrack((cur) => (cur === key ? null : key));
+    setOpen(null);
+    try { localStorage.setItem(OPEN_KEY, ''); } catch {}
+  };
+  const toggleSection = (s: Section) => setOpen((cur) => {
     const next = cur === s ? null : s;
     try { localStorage.setItem(OPEN_KEY, next ?? ''); } catch {}
     return next;
   });
   const parts = useMemo(() => {
     const gaffer = bySource(snap, 'gaffer');
-    const jobs = [...gaffer.filter((s) => s.kind === 'job'), ...bySource(snap, 'push')];
+    // `track:<project>` pushes are standing project trackers (claims filed,
+    // payments made, a part awaiting a measurement), not jobs: own strip row
+    const isTrack = (s: Signal) => baseKey(s.key).startsWith('track:');
+    const pushedAll = bySource(snap, 'push');
+    const tracks = pushedAll.filter(isTrack);
+    const pushedJobs = pushedAll.filter((s) => !isTrack(s));
+    const jobs = [...gaffer.filter((s) => s.kind === 'job'), ...pushedJobs];
     return {
       disk: bySource(snap, 'disk'),
       gpu: bySource(snap, 'gpu'),
@@ -453,7 +609,8 @@ export function Deck({
       hosts: gaffer.filter((s) => s.key.startsWith('gaffer:host:') && !s.self),
       jobs,
       board: gaffer.find((s) => baseKey(s.key) === 'gaffer:board'),
-      pushed: bySource(snap, 'push'),
+      pushed: pushedJobs,
+      tracks,
       sabQueue: snap.signals.find((s) => baseKey(s.key) === 'sab:queue'),
       sabHistory: snap.signals.find((s) => baseKey(s.key) === 'sab:history'),
       printers: bySource(snap, 'bambu'),
@@ -564,7 +721,7 @@ export function Deck({
             ) : p.state === 'alarm' || p.state === 'down' ? (
               <span className="scell-n st-alarm">✕</span>
             ) : (
-              <span className="scell-n sub">{p.state === 'ok' ? 'done' : 'idle'}</span>
+              <span className="scell-n sub">{p.acked ? `${p.was === 'down' ? 'offline' : p.was === 'needs-you' ? 'paused' : 'failed'} ✓` : p.state === 'ok' ? 'done' : 'idle'}</span>
             )}
           </Cell>
         ))}
@@ -581,6 +738,16 @@ export function Deck({
           </span>
         )}
       </div>
+
+      {parts.tracks.length > 0 && (
+        <div className="tstrip">
+          {parts.tracks.map((t) => <TrackChip key={t.key} t={t} open={openTrack === t.key} onToggle={() => toggleTrack(t.key)} />)}
+        </div>
+      )}
+      {(() => {
+        const t = openTrack ? parts.tracks.find((x) => x.key === openTrack) : null;
+        return t ? <TrackPanel t={t} onSelect={onSelect} /> : null;
+      })()}
 
       {parts.rows.length > 0 && (
         <div className="arows">

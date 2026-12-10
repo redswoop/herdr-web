@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rpc, subscribe, isPromptable, agentProcess } from './lib/herdr.js';
-import { adapterFor, lastTurnAt, readEvents, readEventsCached, listSessions, classifyBlocked } from './lib/adapters.js';
+import { adapterFor, lastTurnAt, readEvents, readEventsCached, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
+import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
 import { liteEvents, trimEvents, windowEvents } from './lib/transcript-window.js';
 import {
   parseMenuScreen, parseMenuFor, codexComposerText, piComposerText, isGrokProjectPicker, isGrokModalOverlay,
@@ -17,7 +18,7 @@ import {
 import { PushStore, Coordinator } from './lib/notify.js';
 import { loadPrefs, savePrefs } from './lib/prefs.js';
 import { places, savePins } from './lib/places.js';
-import { SignalStore, SignalRunner, loadConfig as loadSignalsConfig, configPath as signalsConfigPath } from './lib/signals.js';
+import { SignalStore, SignalRunner, loadConfig as loadSignalsConfig, configPath as signalsConfigPath, stateDir as signalsStateDir } from './lib/signals.js';
 import { shortHost, resolveBindHost, publicUrl, capraLink, tailscaleInfo } from './lib/host.js';
 
 // A stray rejection (e.g. a background refresh path that missed a catch) must
@@ -118,6 +119,9 @@ const coordinator = new Coordinator(
   (paneId) => blockedContext(paneId),
   Number(argOf('--notify-delay', 20_000)),
 );
+// what was already on the phone when the last run stopped: a restart must not
+// announce "N agents done" again for work that finished hours ago
+await coordinator.load();
 
 // ---------- roster ----------
 
@@ -127,6 +131,9 @@ const rosterClients = new Set(); // SSE responses
 // paneId -> {status, at}: when this server last saw the pane's status flip.
 // `at` is 0 for the status a pane had when first seen — boot isn't activity.
 const statusSince = new Map();
+// paneId -> status as of the last refresh herdr answered (see doRefreshRoster)
+let lastStatus = new Map();
+let rosterSeen = false;
 
 // file -> {mtimeMs, desc}: adapter.describe() re-reads head+tail, so only
 // redo it when the transcript actually moved.
@@ -182,7 +189,7 @@ async function doRefreshRoster() {
     // One RPC for the whole tree: agents + workspaces + tabs (agent entries
     // here are the same AgentInfo shape agent.list returns).
     const snap = (await rpc('session.snapshot')).snapshot ?? {};
-    const snapAgents = (snap.agents ?? []).filter((a) => a.agent);
+    const snapAgents = (snap.agents ?? []).filter((a) => a.agent && demoAllowed(a.cwd));
     reportedSessions.clear();
     for (const a of snapAgents) {
       // codex (session id) and pi (session file path) only: claude's pid
@@ -241,7 +248,9 @@ async function doRefreshRoster() {
         lastActiveAt,
       };
     }));
-    const workspaces = (snap.workspaces ?? []).map((w) => ({
+    // demo jail: a workspace is visible only through an agent that is
+    const shownWs = DEMO ? new Set(agents.map((a) => a.workspaceId)) : null;
+    const workspaces = (snap.workspaces ?? []).filter((w) => !shownWs || shownWs.has(w.workspace_id)).map((w) => ({
       workspaceId: w.workspace_id,
       number: w.number,
       label: w.label,
@@ -256,7 +265,7 @@ async function doRefreshRoster() {
           }
         : null,
     }));
-    const tabs = (snap.tabs ?? []).map((t) => ({
+    const tabs = (snap.tabs ?? []).filter((t) => !shownWs || shownWs.has(t.workspace_id)).map((t) => ({
       tabId: t.tab_id,
       workspaceId: t.workspace_id,
       number: t.number,
@@ -265,10 +274,13 @@ async function doRefreshRoster() {
       paneCount: t.pane_count,
       status: t.agent_status,
     }));
-    // status-transition detection for push (herdr-down blips must not read as
-    // "everything resolved", so removals are only derived from a good refresh)
-    if (!roster.herdrDown) {
-      const prev = new Map(roster.agents.map((a) => [a.paneId, a.status]));
+    // status-transition detection for push. Compared against the last GOOD
+    // refresh, not the last roster: a herdr blip empties the roster, and a
+    // pane that blocked (or closed) during the blip must still be noticed
+    // when herdr answers again.
+    {
+      const prev = lastStatus;
+      lastStatus = new Map(agents.map((a) => [a.paneId, a.status]));
       for (const a of agents) {
         if (prev.get(a.paneId) !== a.status) coordinator.onTransition(a, a.status);
         prev.delete(a.paneId);
@@ -283,6 +295,9 @@ async function doRefreshRoster() {
       // /clear and pane churn leave dead transcript entries; a cold re-read
       // of a dozen heads/tails is cheap, so just drop the lot when it bloats
       if (describeCache.size > 4 * (agents.length + 8)) describeCache.clear();
+      // first good look after boot: notifications remembered from the last
+      // run whose pane is gone will never see a transition — retract them
+      if (!rosterSeen) { rosterSeen = true; coordinator.keepOnly(new Set(lastStatus.keys())); }
     }
     roster = { agents, workspaces, tabs, herdrDown: false, updatedAt: Date.now(), build: BUILD, bootedAt: BOOTED_AT, host: HOSTNAME };
   } catch (e) {
@@ -301,6 +316,7 @@ async function doRefreshRoster() {
 // probe reads transcript tails through it (no second session resolver).
 let lastSessions = new Map();
 const signalStore = new SignalStore();
+await signalStore.loadAcks(path.join(signalsStateDir(), 'acks.json'));
 const signalRunner = new SignalRunner(signalStore, {
   roster: () => roster,
   sessionFile: (paneId) => lastSessions.get(paneId)?.file ?? null,
@@ -823,6 +839,7 @@ async function attachPlanFile(ctx, screen) {
   if (!m) return;
   try {
     const file = m[0].replace(/^~(?=\/)/, os.homedir());
+    if (DEMO && !file.startsWith(CLAUDE_DIR + path.sep)) return;
     ctx.plan = (await fsp.readFile(file, 'utf8')).slice(0, 20_000);
     ctx.planFile = m[0];
   } catch {}
@@ -923,7 +940,32 @@ async function blockedContext(paneId) {
     // guess would type digits into it; leave that one to the key pad
     if (agent.agent === 'pi' && ctx.kind === 'permission' && !ctx.options) ctx = { kind: 'unknown' };
   }
+  const prompt = promptOf(ctx);
+  if (prompt) ctx.prompt = prompt;
   return ctx;
+}
+
+// Which permission prompt is this? Two of them look the same as menus
+// ("1. Yes / 2. No"), so a card drawn for one could approve the next: the
+// card echoes this id with its answer and the answer route checks it against
+// the screen as it is now. Permission only: tool + detail come from the
+// pending tool call and hold still, where plan/ask text is re-derived from
+// several places and a false "screen changed" there would cost more than it saves.
+function promptOf(ctx) {
+  if (ctx?.kind !== 'permission') return null;
+  const detail = String(ctx.detail ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
+  return `perm:${createHash('sha1').update(`${ctx.tool ?? ''}\n${detail}`).digest('hex').slice(0, 12)}`;
+}
+
+// one answer at a time per pane: a double tap must not send its second Enter
+// into whatever prompt came up after the first
+const answering = new Map();
+function onePerPane(paneId, fn) {
+  const run = (answering.get(paneId) ?? Promise.resolve()).catch(() => {}).then(fn);
+  answering.set(paneId, run);
+  const done = () => { if (answering.get(paneId) === run) answering.delete(paneId); };
+  run.then(done, done);
+  return run;
 }
 
 
@@ -1001,7 +1043,7 @@ async function listProjects() {
   for (const a of roster.agents) note(a.cwd, { live: 1, lastActive: roster.updatedAt });
   for (const w of roster.workspaces ?? []) note(w.worktree?.checkoutPath);
   try {
-    const base = path.join(os.homedir(), '.claude', 'projects');
+    const base = path.join(CLAUDE_DIR, 'projects');
     for (const ent of await fsp.readdir(base, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
       const dir = await decodeClaudeProjectDir(ent.name);
@@ -1013,6 +1055,7 @@ async function listProjects() {
   // collapse to repo identity where the dir is inside a repo
   const projects = new Map(); // key -> project
   for (const [dir, info] of seen) {
+    if (!demoAllowed(dir)) continue;
     const root = await gitRootOf(dir);
     const key = root ?? dir;
     const p = projects.get(key) ?? {
@@ -1028,6 +1071,14 @@ async function listProjects() {
     p.lastActive = Math.max(p.lastActive, info.lastActive);
     if (!p.dirs.includes(dir)) p.dirs.push(dir);
     projects.set(key, p);
+  }
+  // the roots themselves are always on offer, history or not
+  if (DEMO) {
+    for (const root of DEMO_ROOTS) {
+      if (!projects.has(root)) {
+        projects.set(root, { key: root, path: root, name: path.basename(root), repo: !!(await gitRootOf(root)), live: 0, lastActive: 0, dirs: [root] });
+      }
+    }
   }
   return [...projects.values()].sort(
     (a, b) => b.live - a.live || b.lastActive - a.lastActive || a.name.localeCompare(b.name),
@@ -1130,6 +1181,11 @@ async function createChat({ kind, name, cwd, workspaceId, label, args, worktree,
   }
   const untilde = (s) => (s ? s.replace(/^~(?=\/|$)/, os.homedir()) : null);
   const dir = untilde(cwd);
+  if (DEMO) {
+    if (!demoAllowed(dir)) throw httpErr(403, 'demo instance: that directory is not on the allowlist');
+    if (worktree?.repoCwd && !demoAllowed(untilde(worktree.repoCwd))) throw httpErr(403, 'demo instance: that repo is not on the allowlist');
+    if (workspaceId && !roster.workspaces.some((w) => w.workspaceId === workspaceId)) throw httpErr(404, 'no such workspace');
+  }
   const opts = { cwd: dir, label: label || null, focus: false };
   let ws = workspaceId || null;
   let pane = null;
@@ -1455,7 +1511,10 @@ function resolveUserPath(url) {
   if (!p) throw httpErr(400, 'path required');
   const home = os.homedir();
   const untilde = (s) => s.replace(/^~(?=\/|$)/, home);
-  return path.resolve(untilde(url.searchParams.get('cwd') || home), untilde(p));
+  const target = path.resolve(untilde(url.searchParams.get('cwd') || home), untilde(p));
+  // same answer as a missing file: the jail doesn't confirm what exists
+  if (!demoAllowed(target)) throw httpErr(404, 'no such file');
+  return target;
 }
 
 function fsErr(e) {
@@ -1610,6 +1669,7 @@ async function serveRawFile(req, url, res) {
 // the agent views them with its own file tools. tmp is fine: pastes are
 // ephemeral, and writing into the agent's cwd would dirty worktrees.
 const UPLOAD_DIR = path.join(os.tmpdir(), 'herdr-web', 'uploads');
+demoAllowDir(UPLOAD_DIR);
 const UPLOAD_MAX = 20 * 1024 * 1024;
 const UPLOAD_EXT = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif',
@@ -1806,6 +1866,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && seg[1] === 'workspace' && seg[2] && seg[3]) {
       const workspaceId = decodeURIComponent(seg[2]);
+      if (DEMO && !roster.workspaces.some((w) => w.workspaceId === workspaceId)) throw httpErr(404, 'not found');
       if (seg[3] === 'rename') {
         const { name } = await readBody(req);
         const label = String(name ?? '').trim();
@@ -1820,6 +1881,15 @@ const server = http.createServer(async (req, res) => {
         refreshRoster();
         return sendJson(res, 200, { ok: true });
       }
+    }
+
+    // Other herdr-web servers this one's WEB client should fan out to
+    // (<state>/peers.json: [{id, name, baseUrl, token}]). Capra keeps its own
+    // registry; the browser has nowhere to enrol one, so the primary says.
+    if (req.method === 'GET' && seg[1] === 'peers' && !seg[2]) {
+      let peers = [];
+      try { peers = JSON.parse(await fsp.readFile(path.join(signalsStateDir(), 'peers.json'), 'utf8')); } catch {}
+      return sendJson(res, 200, { peers: Array.isArray(peers) ? peers : [] });
     }
 
     if (req.method === 'GET' && seg[1] === 'roster' && !seg[2]) {
@@ -1862,13 +1932,16 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         const key = String(b?.key ?? '');
         if (!/^[a-z0-9_-]{1,24}:[^\s]{1,120}$/.test(key)) throw httpErr(400, 'key must look like source:thing');
+        // a probe's rows are the probe's: a push may not overwrite or delete them
+        if (signalStore.owned(key)) throw httpErr(409, `${key.split(':')[0]}: belongs to a probe; push under another prefix`);
         if (b.delete) {
-          signalStore.signals.delete(key);
-          signalStore.history.delete(key);
+          signalStore.drop(key);
           signalStore.broadcast([key]);
           return sendJson(res, 200, { ok: true, deleted: key });
         }
-        const ttl = Math.min(Math.max(Number(b.ttl ?? 600), 5), 7 * 86_400) * 1000;
+        // a ttl that isn't a number ("1h") must not become NaN: the sweeper would never collect it
+        const ttlS = Number(b.ttl ?? 600);
+        const ttl = Math.min(Math.max(Number.isFinite(ttlS) ? ttlS : 600, 5), 7 * 86_400) * 1000;
         const rec = {
           key,
           source: 'push',
@@ -1884,8 +1957,11 @@ const server = http.createServer(async (req, res) => {
           pct: typeof b.pct === 'number' ? b.pct : (typeof b.done === 'number' && b.total ? Math.round((b.done / b.total) * 100) : undefined),
           eta: typeof b.eta === 'number' ? b.eta : undefined,
           href: b.href ? String(b.href).slice(0, 400) : undefined,
-          items: Array.isArray(b.items) ? b.items.slice(0, 40) : undefined,
-          attach: b.attach && typeof b.attach === 'object' ? { cwd: b.attach.cwd, paneId: b.attach.paneId } : undefined,
+          items: Array.isArray(b.items) ? b.items.filter((i) => i && typeof i === 'object' && typeof i.label === 'string').slice(0, 40) : undefined,
+          attach: b.attach && typeof b.attach === 'object' ? { cwd: typeof b.attach.cwd === 'string' ? b.attach.cwd : undefined, paneId: typeof b.attach.paneId === 'string' ? b.attach.paneId : undefined } : undefined,
+          // a tracker's face: the block spec an overseer composed for it
+          // (shared/src/types.ts Face); opaque here, bounded in size
+          face: b.face && typeof b.face === 'object' && JSON.stringify(b.face).length <= 12_000 ? b.face : undefined,
           expiresAt: Date.now() + ttl,
         };
         signalStore.put(rec);
@@ -1906,7 +1982,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (seg[1] === 'places' && !seg[2]) {
-      if (req.method === 'GET') return sendJson(res, 200, await places(url.searchParams.get('cwd')));
+      if (req.method === 'GET') {
+        const pl = await places(url.searchParams.get('cwd'));
+        if (DEMO) {
+          if (!demoAllowed(pl.home)) pl.home = DEMO_ROOTS[0];
+          pl.pins = (pl.pins ?? []).filter((x) => demoAllowed(typeof x === 'string' ? x : x?.path));
+        }
+        return sendJson(res, 200, pl);
+      }
       if (req.method === 'PUT') return sendJson(res, 200, { pins: await savePins((await readBody(req))?.pins) });
     }
     if (seg[1] === 'prefs' && !seg[2]) {
@@ -1924,7 +2007,11 @@ const server = http.createServer(async (req, res) => {
       const cwd = url.searchParams.get('cwd');
       if (!cwd) throw httpErr(400, 'cwd required');
       const kind = url.searchParams.get('kind') ?? 'claude';
-      const sessions = await listSessions(kind, cwd.replace(/^~(?=\/|$)/, os.homedir()));
+      // demo: claude history comes from the clean CLAUDE_CONFIG_DIR; the
+      // other harnesses have no such switch, so their past stays shut
+      const sessions = DEMO && (kind !== 'claude' || !demoAllowed(cwd))
+        ? []
+        : await listSessions(kind, cwd.replace(/^~(?=\/|$)/, os.homedir()));
       // a session already bound to a live pane must not be resumed twice —
       // hand the client the pane instead so "resume" becomes "jump to it"
       for (const s of sessions) {
@@ -1935,6 +2022,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && seg[1] === 'worktrees' && !seg[2]) {
       const cwd = url.searchParams.get('cwd');
       if (!cwd) throw httpErr(400, 'cwd required');
+      if (!demoAllowed(cwd)) throw httpErr(404, 'not found');
       try {
         return sendJson(res, 200, await listWorktrees(cwd.replace(/^~(?=\/|$)/, os.homedir())));
       } catch (e) {
@@ -1985,6 +2073,8 @@ const server = http.createServer(async (req, res) => {
     if (seg[1] === 'agent' && seg[2]) {
       const paneId = decodeURIComponent(seg[2]);
       const action = seg[3];
+      // demo jail: a pane that isn't on the (filtered) roster doesn't exist
+      if (DEMO && !roster.agents.some((a) => a.paneId === paneId)) throw httpErr(404, 'not found');
 
       if (req.method === 'GET' && action === 'transcript') {
         const { adapter, session } = await resolveAgent(paneId, { optional: true });
@@ -2072,6 +2162,9 @@ const server = http.createServer(async (req, res) => {
           tick().catch(() => {}).finally(() => { running = false; });
         }, 700);
         res.on('close', () => clearInterval(timer));
+        // the client may have gone while resolveAgent was awaited: 'close'
+        // already fired then, and nothing else would ever stop this timer
+        if (res.destroyed || req.destroyed) clearInterval(timer);
         return;
       }
 
@@ -2126,9 +2219,14 @@ const server = http.createServer(async (req, res) => {
       // still shows what the client thinks it's answering. `option`/`feedback`
       // answer by cursor navigation instead of digits — required for menus
       // with a free-text row (the plan prompt), safe for any ❯ menu.
-      if (req.method === 'POST' && action === 'answer') {
-        const { keys, expect, option, feedback, submit } = await readBody(req);
+      if (req.method === 'POST' && action === 'answer') return await onePerPane(paneId, async () => {
+        const { keys, expect, option, feedback, submit, prompt } = await readBody(req);
         const kind = roster.agents.find((x) => x.paneId === paneId)?.agent;
+        // the card was drawn for one permission prompt: refuse if another is up now
+        if (typeof prompt === 'string' && prompt) {
+          const now = await blockedContext(paneId).catch(() => null);
+          if (now?.prompt !== prompt) return sendJson(res, 409, { error: 'screen changed', screen: await readScreen(paneId) });
+        }
         if (submit !== undefined) {
           if (submit !== true) throw httpErr(400, 'submit: true');
           const ok = await submitMultiSelect(paneId, kind);
@@ -2165,7 +2263,7 @@ const server = http.createServer(async (req, res) => {
         await agentRpc('agent.send_keys', { target: paneId, keys });
         if (dialogWatch.has(paneId)) setTimeout(() => refreshRoster(), 400);
         return sendJson(res, 200, { ok: true });
-      }
+      });
 
       // Management verbs the TUI has and the clients lacked (2026-10-20).
       // Rename mirrors what spawn does: the tab gets the text verbatim, the

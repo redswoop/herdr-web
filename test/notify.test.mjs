@@ -164,3 +164,37 @@ test('store: prunes a 410 subscription', async () => {
   assert.equal(store.subs.size, n - 1);
   gone.close();
 });
+
+test('coordinator: a restart stays quiet about what was already announced, and still retracts it', async () => {
+  const store = await freshStore();
+  await store.add({
+    endpoint: `http://127.0.0.1:${port}/sub-restart`,
+    keys: { p256dh: b64u.enc(ua.getPublicKey()), auth: b64u.enc(authSecret) },
+  });
+  const file = path.join(stateDir, 'outstanding-restart.json');
+  const a = { paneId: 'w9:p1', agent: 'claude', cwd: '/x' };
+  const gone = { paneId: 'w9:p2', agent: 'pi', cwd: '/y' };
+
+  const first = await new Coordinator(store, async () => null, 25).load(file);
+  first.onTransition(a, 'done');
+  first.onTransition(gone, 'done');
+  await waitFor(() => received.length >= 2);
+  await first.saving;
+  received.length = 0;
+
+  // the next process: same panes, same states → nothing new on the phone
+  const second = await new Coordinator(store, async () => null, 25).load(file);
+  second.onTransition(a, 'done');
+  await tick();
+  assert.equal(received.length, 0, 'restart must not re-announce');
+
+  // a pane that closed while we were down is retracted on the first roster
+  second.keepOnly(new Set(['w9:p1']));
+  await waitFor(() => received.length >= 1);
+  assert.equal(decrypt(received[0].body).title, 'claude is done');
+
+  // and dealing with the survivor clears the slot
+  second.onTransition(a, 'working');
+  await waitFor(() => received.length >= 2);
+  assert.equal(decrypt(received[1].body).type, 'clear');
+});

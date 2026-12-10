@@ -3,7 +3,7 @@
    server can --resume). Same card grammar as BlockedCard, accent-framed
    instead of hazard-taped: these are yours, not the agent's. */
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { describeError, get, hostOf, joinHost, post, type RewindState, type SessionEntry } from '@herdr/shared';
 import { Brackets } from '../cyber';
 import { alpha, mix, useStyles, useTheme, type Tokens } from '../theme';
@@ -60,7 +60,7 @@ export function RewindCard({
   return (
     <View style={styles.card}>
       <Brackets color={t.colors.accent} />
-      <View style={styles.body}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
         {state.step === 'list' && (
           <>
             <Text style={styles.qText}>⏪ restore to the point before…</Text>
@@ -84,8 +84,8 @@ export function RewindCard({
             )}
           </>
         )}
-        {opt('cancel', 'cancel', null, onClose, false, 'deny')}
-      </View>
+      </ScrollView>
+      {opt('cancel', 'cancel', null, onClose, false, 'deny')}
     </View>
   );
 }
@@ -153,7 +153,7 @@ export function ResumeCard({
   return (
     <View style={styles.card}>
       <Brackets color={t.colors.accent} />
-      <View style={styles.body}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
         <Text style={styles.qText}>⏵ resume a session — opens a new pane</Text>
         {rows === undefined && !error && <Text style={styles.sub}>loading sessions…</Text>}
         {!!error && <Text style={styles.sub}>{error}</Text>}
@@ -177,10 +177,10 @@ export function ResumeCard({
             )}
           </Pressable>
         ))}
-        <Pressable style={[styles.option, styles.deny]} disabled={busy !== null} onPress={onClose}>
-          <Text style={styles.optLabel}>cancel</Text>
-        </Pressable>
-      </View>
+      </ScrollView>
+      <Pressable style={[styles.option, styles.deny]} disabled={busy !== null} onPress={onClose}>
+        <Text style={styles.optLabel}>cancel</Text>
+      </Pressable>
     </View>
   );
 }
@@ -192,9 +192,14 @@ const makeStyles = (t: Tokens) =>
       borderTopWidth: t.cyber ? 1 : StyleSheet.hairlineWidth,
       borderTopColor: t.cyber ? alpha(t.colors.accent, 0.5) : t.colors.accent,
       padding: 12,
+      gap: 8,
       ...t.boxGlow(t.colors.accent, 26, 0.3),
-      maxHeight: 420,
+      // BlockedCard's bounds; the list scrolls, cancel stays in reach below it
+      flexShrink: 1,
+      minHeight: 96,
+      maxHeight: '55%',
     },
+    scroll: { flexGrow: 0 },
     body: { gap: 8 },
     qText: { color: t.cyber ? mix(t.colors.text, '#ffffff', 0.5) : t.colors.text, fontSize: t.sz('ui', 15), ...t.font('ui', '600'), ...t.phosphor },
     detail: {

@@ -63,40 +63,49 @@ function connectHost(server: ServerConf, platform: Platform, emit: (s: Slice) =>
     }
   };
 
+  // Two loads can overlap (NetInfo replays state on subscribe; one `online`
+  // event fires both wake and link): only the newest may open a stream, or
+  // the older one's EventSource is overwritten unclosed and lives forever.
+  let loadGen = 0;
   const load = async () => {
+    const my = ++loadGen;
     es?.close();
     es = null;
     try {
       const r = await fetchT(url('/api/roster'));
-      if (!alive) return;
+      if (!alive || my !== loadGen) return;
       if (r.status === 401) {
         set({ authNeeded: true, connected: false });
         return;
       }
-      set({ roster: (await r.json()) as Roster, syncedAt: Date.now(), authNeeded: false });
+      const j = (await r.json()) as Roster;
+      if (!alive || my !== loadGen) return;
+      set({ roster: j, syncedAt: Date.now(), authNeeded: false });
     } catch {
-      if (!alive) return;
+      if (!alive || my !== loadGen) return;
       set({ connected: false });
       schedule(2500);
       return;
     }
     bump();
-    es = platform.openSse(url('/api/roster/stream'));
+    const mine = platform.openSse(url('/api/roster/stream'));
+    es = mine;
     es.addEventListener('roster', (e) => {
-      if (!alive) return;
+      if (!alive || es !== mine) return;
       bump();
       const j = JSON.parse((e as MessageEvent).data) as Roster;
       set({ roster: j, syncedAt: Date.now(), connected: !j.herdrDown });
     });
-    es.addEventListener('ping', bump);
+    es.addEventListener('ping', () => { if (es === mine) bump(); });
     es.onopen = () => {
+      if (es !== mine) return;
       bump();
       if (alive) set({ connected: true });
     };
     es.onerror = () => {
-      if (!alive) return;
+      mine.close(); // its own source, never whichever one is current
+      if (!alive || es !== mine) return;
       set({ connected: false });
-      es?.close();
       es = null;
       schedule(2500);
     };

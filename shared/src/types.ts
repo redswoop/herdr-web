@@ -297,6 +297,9 @@ export interface AnswerBody {
   option?: number;
   /** type into the menu's free-text row and Enter (plan reject-with-feedback) */
   feedback?: string;
+  /** the permission prompt this answer is for (BlockedCtx.prompt): the server
+   *  409s when a different one is on screen by the time the tap lands */
+  prompt?: string;
   /** multi-select ask: commit the ticked boxes — walks ❯ onto the TUI's
    *  Submit row, Enters, and clears the "Review your answers" confirm */
   submit?: true;
@@ -337,6 +340,8 @@ export type BlockedCtx =
       kind: 'permission';
       tool: string;
       detail: string;
+      /** identity of this prompt; echo it in AnswerBody.prompt */
+      prompt?: string;
       /** real options parsed off the screen; absent when the parse failed */
       options?: MenuOption[];
     }
@@ -441,7 +446,13 @@ export interface Signal {
   remote?: boolean;
   /** the session this belongs to, if the probe could tell */
   attach?: { cwd?: string; repoRoot?: string; paneId?: string };
+  /** tracker face composed by the overseer (push door, key `track:*`) */
+  face?: Face;
   actions?: string[];
+  /** you said "seen it" for this episode: shown quiet until something new goes wrong */
+  acked?: boolean;
+  /** the state an ack is hiding (alarm, down, needs-you) */
+  was?: SignalState;
   /** store-kept: [[epoch ms, value]…] */
   history?: [number, number][];
   since?: number;
@@ -474,4 +485,27 @@ export interface SignalSnapshot {
   signals: Signal[];
   sources: SignalSource[];
   updatedAt: number;
+}
+
+/* ---------------- tracker faces ----------------
+ * What a project tracker shows is not fixed per project: an overseer reads
+ * the task and composes a face from this small vocabulary of blocks. The
+ * renderer knows shapes, never projects. */
+export type FaceState = 'ok' | 'busy' | 'warn' | 'needs-you' | 'idle';
+export type FaceBlock =
+  | { t: 'split'; label?: string; parts: { label: string; amount: number; text?: string; state?: FaceState }[] }
+  | { t: 'steps'; label?: string; steps: string[]; at: number; note?: string }
+  | { t: 'segs'; label?: string; items: { label: string; state?: FaceState; n?: number }[] }
+  | { t: 'links'; label?: string; items: { label: string; href?: string; state?: FaceState; sub?: string }[] }
+  | { t: 'heads'; label?: string; items: { label: string; href?: string; sub?: string }[] };
+export interface Face {
+  why?: string;
+  holder?: 'you' | 'agent' | 'external' | 'none';
+  next?: string;
+  due?: { label?: string; date: string } | null;
+  asOf?: string;
+  blocks: FaceBlock[];
+  sources?: { label: string; ref: string }[];
+  /** the "Previously on…" re-entry card: events, not narration */
+  recap?: { goal?: string; previously?: string[]; now?: string; coming?: string[]; loose?: string[] };
 }

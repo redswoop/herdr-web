@@ -741,6 +741,61 @@ without a live agent.
 
 ---
 
+## 27. Signals: a real wall between the board and the agent remote `[shaped]` — medium
+
+**Problem.** herdr-web is two products in one process. The agent remote
+(roster, transcripts, blocked cards, composer) mirrors herdr. The home-lab
+board (disk, gpu, gaffer, printers, sab, services, trackers, the push door)
+knows nothing about herdr and takes input from other systems and from any
+script that POSTs JSON. They share one event loop, one libuv pool, one page
+and one restart, so a board problem becomes a remote problem. On 2026-12-09
+three of the six review fixes were exactly that: a hung `statfs` on the NAS
+could freeze transcript reads, one malformed tracker face blanked the chat,
+and the signals stream was the phone's biggest battery cost. Bouncing the
+server to ship a printer tweak also re-notifies the phone about agents.
+
+**Shape.** Split the backend, keep one UI (Armen agreed 2026-12-09; one home
+page showing both is the point).
+
+- **Signals daemon**: its own process and systemd user unit. Owns
+  `lib/probes/*`, `SignalStore`/`SignalRunner`, acks (`acks.json`), the push
+  door and `signals.json`.
+- **herdr-web proxies `/api/signals*`** to it (snapshot, stream, act, push).
+  Clients, token auth, Capra and `scripts/signal.mjs` change nothing.
+- **`herd` beats and workspace recaps stay in herdr-web** (they read the
+  roster and session files) and push into the daemon through the same door
+  as everything else. The push door becomes the one contract.
+- **Session attachment** (`attach.cwd` → pane, `provenanceOf`) needs the
+  roster: it stays on the herdr-web side of the proxy or on the client,
+  where it already is.
+- **Client treats the daemon as untrusted**: `shared/src/normalize-signal.ts`
+  and the web `Guard` boundary (both 2026-12-09) are the start; Capra has the
+  normaliser but no boundary yet.
+
+**Where.**
+- server: `lib/signals.js`, `lib/probes/*`, `lib/recap.js`, `lib/director.js`,
+  `lib/probes/herd.js`, `lib/probes/scene.js`, signals routes in `server.js`
+  (~L1890), `systemd/`
+- clients: `shared/src/hooks/useSignals.ts`, `shared/src/rows.ts` (no change
+  expected if the proxy is faithful)
+- tests: `test/signals.test.mjs`, `test/bambu.test.mjs` move with the daemon;
+  the HTTP side of `/api/signals` has no tests today
+
+**Open.**
+- Proxy, or let clients connect to the daemon as one more "host" (the
+  multi-host fan-out already exists)? Proxy keeps auth in one place.
+- Recap's GPU gate reads gaffer signals from the store in-process
+  (`lib/recap.js` `gpuBusy`); across a process boundary it must ask the
+  daemon, and fail closed when it can't.
+- Do the frame-size fix here: changed keys only, history on the first frame.
+  The 2026-12-09 fix only coalesces whole-store frames to one per 2 s.
+- The demo instance (`lib/demo.js`, `DEMO_PROBES`): does it run its own
+  daemon or none?
+- Notifications on restart (`server.js` boot roster diff re-fires "N agents
+  done") is a separate bug, but the split makes it rarer.
+
+---
+
 ## Harvested from the repo docs `[triage]`
 
 Pulled from `PLAN.md`, `PLAN-MOBILE-REFRESH.md`, `docs/PARITY.md`, the

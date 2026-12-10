@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { Guard } from './Guard';
 import { byAttention, byGroupRank, chipName } from '@herdr/shared';
 import { ThemeToggle } from './ui/ThemeToggle';
 import { HomeToggle } from './ui/HomeToggle';
@@ -110,7 +111,12 @@ export function Overview({
     const recaps = new Map<string, Signal>();
     for (const s of signals?.signals ?? []) {
       if (s.key.startsWith('beat:')) beats.set(s.key.slice(5), s);
-      else if (s.key.startsWith('ws:')) recaps.set(s.key.slice(3), s);
+      else if (s.key.startsWith('ws:')) {
+        recaps.set(s.key.slice(3), s);
+        // a peer host's key carries its `@host` suffix; cards key on the bare path
+        const bare = s.key.slice(3).replace(/@[\w-]+$/, '');
+        if (!recaps.has(bare)) recaps.set(bare, s);
+      }
     }
     return { beats, recaps };
   }, [signals]);
@@ -160,7 +166,7 @@ export function Overview({
       </header>
 
       {signals && act && (
-        <Deck snap={signals} live={!!signalsLive} roster={roster} onSelect={onSelect} act={act} />
+        <Guard name="signals deck" resetKey={signals.updatedAt}><Deck snap={signals} live={!!signalsLive} roster={roster} onSelect={onSelect} act={act} /></Guard>
       )}
 
       <div className="ov-grid">

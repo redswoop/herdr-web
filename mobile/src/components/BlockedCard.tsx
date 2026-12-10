@@ -1,9 +1,39 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AnswerBody, BlockedCtx } from '@herdr/shared';
 import { Brackets, HazardTape } from '../cyber';
 import { alpha, mix, useStyles, useTheme, type Tokens } from '../theme';
 import { Icon } from './Icon';
+
+/** The card's shell: hazard tape pinned on top, everything else in a scroll
+ *  body. The card is as tall as its content until that would crowd the
+ *  screen (four stacked questions, a model menu, the keyboard coming up for
+ *  a typed answer), then the body scrolls instead of running off the top.
+ *  Not a transcript cell, so the no-ScrollView-in-a-FlatList rule is moot. */
+function Frame({ stickEnd, children }: { stickEnd: boolean; children: ReactNode }) {
+  const t = useTheme();
+  const styles = useStyles(makeStyles);
+  const ref = useRef<ScrollView>(null);
+  // the typed-answer field is the last thing in the card: when the keyboard
+  // squeezes the card while it has focus, keep the tail in view
+  const toEnd = stickEnd ? () => ref.current?.scrollToEnd({ animated: false }) : undefined;
+  return (
+    <View style={styles.card}>
+      <HazardTape style={styles.tape} />
+      <Brackets color={t.colors.blocked} />
+      <ScrollView
+        ref={ref}
+        style={styles.scroll}
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        onLayout={toEnd}
+        onContentSizeChange={toEnd}
+      >
+        {children}
+      </ScrollView>
+    </View>
+  );
+}
 
 export function BlockedCard({
   ctx,
@@ -22,6 +52,7 @@ export function BlockedCard({
   const styles = useStyles(makeStyles);
   const [busy, setBusy] = useState<string | null>(null);
   const [fb, setFb] = useState('');
+  const [fbFocus, setFbFocus] = useState(false);
 
   const answer = async (id: string, body: AnswerBody) => {
     setBusy(id);
@@ -62,9 +93,7 @@ export function BlockedCard({
 
   if (ctx.kind === 'ask') {
     return (
-      <View style={styles.card}>
-        <HazardTape style={styles.tape} />
-        <Brackets color={t.colors.blocked} />
+      <Frame stickEnd={fbFocus}>
         {ctx.questions.map((q, qi) => (
           <View key={qi} style={styles.question}>
             <Text style={styles.qText}>{q.question}</Text>
@@ -88,7 +117,7 @@ export function BlockedCard({
             )}
           </View>
         ))}
-      </View>
+      </Frame>
     );
   }
 
@@ -99,9 +128,7 @@ export function BlockedCard({
     // …and an unnumbered cursor menu (folder-trust prompt) has no digits at all
     const byNav = hasInput || !!ctx.nav;
     return (
-      <View style={styles.card}>
-        <HazardTape style={styles.tape} />
-        <Brackets color={t.colors.blocked} />
+      <Frame stickEnd={fbFocus}>
         <View style={styles.question}>
           {!!ctx.detail && <Text style={styles.detail}>{ctx.detail}</Text>}
           <Text style={styles.qText}>{ctx.question || ctx.header || 'choose an option'}</Text>
@@ -141,6 +168,8 @@ export function BlockedCard({
                 editable={busy === null}
                 multiline
                 onChangeText={setFb}
+                onFocus={() => setFbFocus(true)}
+                onBlur={() => setFbFocus(false)}
               />
               <Pressable
                 style={[styles.option, busy === 'fb' && styles.busy]}
@@ -158,7 +187,7 @@ export function BlockedCard({
             </>
           )}
         </View>
-      </View>
+      </Frame>
     );
   }
 
@@ -168,9 +197,7 @@ export function BlockedCard({
     const clsOf = (label: string) =>
       /^(yes|approve)/i.test(label) ? 'confirm' : /^(no|quit)/i.test(label) ? 'deny' : '';
     return (
-      <View style={styles.card}>
-        <HazardTape style={styles.tape} />
-        <Brackets color={t.colors.blocked} />
+      <Frame stickEnd={fbFocus}>
         <View style={styles.question}>
           <Text style={styles.qText}>
             {ctx.question || (grok ? 'Grok has a plan — proceed?' : 'Claude has a plan — proceed?')}
@@ -210,6 +237,8 @@ export function BlockedCard({
             editable={busy === null}
             multiline
             onChangeText={setFb}
+            onFocus={() => setFbFocus(true)}
+            onBlur={() => setFbFocus(false)}
           />
           <Pressable
             style={[styles.option, styles.deny, busy === 'fb' && styles.busy]}
@@ -225,15 +254,13 @@ export function BlockedCard({
             )}
           </Pressable>
         </View>
-      </View>
+      </Frame>
     );
   }
 
   if (ctx.kind === 'permission') {
     return (
-      <View style={styles.card}>
-        <HazardTape style={styles.tape} />
-        <Brackets color={t.colors.blocked} />
+      <Frame stickEnd={fbFocus}>
         <View style={styles.question}>
           <View style={styles.qRow}>
             <Icon name="lock" size={16} color={t.colors.blocked} />
@@ -259,7 +286,7 @@ export function BlockedCard({
                 opt('n', 'No', ['2'], { cls: 'deny', expect: 'No' }),
               ]}
         </View>
-      </View>
+      </Frame>
     );
   }
 
@@ -275,7 +302,15 @@ const makeStyles = (t: Tokens) =>
     padding: 12,
     gap: 10,
     ...t.boxGlow(t.colors.blocked, 30, 0.35),
+    // same bounds as web's .blocked-card (flex 0 1 auto, 96px–55dvh): the
+    // transcript keeps the rest, and under the keyboard the card gives way
+    // before the composer does
+    flexShrink: 1,
+    minHeight: 96,
+    maxHeight: '55%',
   },
+  scroll: { flexGrow: 0 },
+  body: { gap: 10 },
   tape: { marginHorizontal: -12, marginTop: -12, marginBottom: 4 },
   question: { gap: 8 },
   multiRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },

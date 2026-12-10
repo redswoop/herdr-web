@@ -213,7 +213,10 @@ export function FileViewer({
     if (!media) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.closest('input, textarea, select, [contenteditable="true"]')) return;
+      // a field keeps its arrows, but an EMPTY one has no use for them: focus
+      // rests in the composer, and ←/→ must still page from there
+      const field = el.closest<HTMLElement>('input, textarea, select, [contenteditable="true"]');
+      if (field && ((field as HTMLInputElement).value ?? 'x') !== '') return;
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const k = keyRef.current;
       const to = e.key === 'ArrowLeft' ? k.prevPath : e.key === 'ArrowRight' ? k.nextPath : undefined;

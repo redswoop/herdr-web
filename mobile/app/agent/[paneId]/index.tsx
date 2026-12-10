@@ -321,7 +321,8 @@ export default function AgentScreen() {
   }, [items, working]);
 
   const onAnswer = async (body: AnswerBody) => {
-    const r = await post(agentPath(paneId, 'answer'), body);
+    // a permission card names its prompt, so a stale card can't approve the next one
+    const r = await post(agentPath(paneId, 'answer'), ctx?.kind === 'permission' && ctx.prompt ? { ...body, prompt: ctx.prompt } : body);
     if (r.status === 409) {
       setKeysForced(true);
       getPlatform().notifyError('The screen changed — showing raw keys instead.');

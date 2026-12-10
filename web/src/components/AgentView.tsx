@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Guard } from './Guard';
 import {
   MODE_DESC,
   MODE_LABEL,
@@ -22,6 +23,7 @@ import { ResumeCard } from './ResumeCard';
 import { SessionChip, StatusLine } from './StatusLine';
 import { attentionRows } from '@herdr/shared';
 import { AttentionRow } from './AttentionRow';
+import { ArcRail, trackFor } from './ArcRail';
 import type { Roster, SignalSnapshot } from '../types';
 import { RewindCard } from './RewindCard';
 import { Composer } from './Composer';
@@ -32,6 +34,7 @@ import { Transcript } from './Transcript';
 import { Pop } from './ui/Pop';
 import { Split, SplitHandle, SplitPane } from './ui/Split';
 import { renameAgentTo } from '../manage';
+import { focusHomeSoon } from '../focus';
 
 export function AgentView({
   paneId,
@@ -369,7 +372,8 @@ export function AgentView({
   }, [items, working]);
 
   const onAnswer = async (body: AnswerBody) => {
-    const r = await post(agentPath(paneId, 'answer'), body);
+    // a permission card names its prompt, so a stale card can't approve the next one
+    const r = await post(agentPath(paneId, 'answer'), ctx?.kind === 'permission' && ctx.prompt ? { ...body, prompt: ctx.prompt } : body);
     if (r.status === 409) {
       // screen no longer shows what we thought — fall back to raw controls
       setKeysForced(true);
@@ -393,6 +397,10 @@ export function AgentView({
   const toggleMirror = useCallback(() => setMirror((m) => !m), []);
 
   const showBlockedCard = blocked && !keysForced && ctx != null && ctx.kind !== 'none' && ctx.kind !== 'unknown';
+  // keyboard focus follows the chat: to the card while one is up, to the
+  // composer otherwise (on open, and each time a card comes or goes)
+  const cardUp = showBlockedCard || resumeOpen || (rewind != null && (rewind.step === 'list' || rewind.step === 'confirm'));
+  useEffect(() => { focusHomeSoon(); }, [paneId, cardUp]);
   const showKeys =
     keysPinned || dialog !== null || mirror || (blocked && (keysForced || ctx?.kind === 'unknown'));
   // grok's plan overlay is driven by a/s/q — none of which are on the default
@@ -632,10 +640,12 @@ export function AgentView({
       </Split>
     );
   }
+  const track = wide ? trackFor(signals, paneId, agent?.cwd) : null;
   return (
     <div className="view-split">
       {main}
       {viewer}
+      {track && !viewer && <Guard name="tracker" resetKey={track.updatedAt}><ArcRail track={track} /></Guard>}
     </div>
   );
 }

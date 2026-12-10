@@ -171,3 +171,123 @@ test('store: tone collapses seven states to three + plain', async () => {
   s.put({ key: 'a:b', source: 'a', kind: 'text', title: 't', state: 'down' });
   assert.equal(s.get('a:b').tone, 'broken');
 });
+
+// ---------- acks ----------
+
+test('ack: a loud signal offers ack, goes quiet for that episode, loud again on a new one', async () => {
+  const { SignalStore, SignalRunner } = await import('../lib/signals.js');
+  const store = new SignalStore();
+  const runner = new SignalRunner(store, {});
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'alarm', detail: 'failed', episode: 'alarm:luffy:0:', actions: [] }]);
+  let s = store.get('bambu:p1s');
+  assert.deepEqual(s.actions, ['ack']);
+  assert.equal(s.state, 'alarm');
+
+  assert.deepEqual(await runner.act('bambu:p1s', 'ack'), { ok: true });
+  s = store.get('bambu:p1s');
+  assert.equal(s.state, 'idle');
+  assert.equal(s.tone, null);
+  assert.equal(s.acked, true);
+  assert.equal(s.was, 'alarm');
+  assert.deepEqual(s.actions, ['unack']);
+
+  // the probe keeps saying the same thing: still quiet
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'alarm', detail: 'failed', episode: 'alarm:luffy:0:', actions: [] }]);
+  assert.equal(store.get('bambu:p1s').state, 'idle');
+
+  // a blip of a different trouble is loud, and the old ack still holds after it
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'down', detail: 'mqtt down', episode: 'down' }]);
+  assert.equal(store.get('bambu:p1s').state, 'down');
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'alarm', detail: 'failed', episode: 'alarm:luffy:0:' }]);
+  assert.equal(store.get('bambu:p1s').state, 'idle');
+
+  // the trouble clears → the ack is spent; the same failure later is news
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'busy', detail: 'printing' }]);
+  assert.equal(store.acks.size, 0);
+  store.replace('bambu', [{ key: 'bambu:p1s', kind: 'job', title: 'p1s', state: 'alarm', detail: 'failed', episode: 'alarm:luffy:0:' }]);
+  assert.equal(store.get('bambu:p1s').state, 'alarm');
+
+  // unack
+  await runner.act('bambu:p1s', 'ack');
+  await runner.act('bambu:p1s', 'unack');
+  assert.equal(store.get('bambu:p1s').state, 'alarm');
+});
+
+test('ack: a probe with its own ack keeps it; sessions get none; pushed signals get one', async () => {
+  const { SignalStore, SignalRunner } = await import('../lib/signals.js');
+  const store = new SignalStore();
+  const runner = new SignalRunner(store, {});
+  let called = 0;
+  runner.probes.set('gaffer', { id: 'gaffer', run: async () => [], act: async () => { called++; } });
+  store.replace('gaffer', [{ key: 'gaffer:item:1', kind: 'job', title: 'x', state: 'alarm', actions: ['retry', 'ack'] }]);
+  assert.deepEqual(store.get('gaffer:item:1').actions, ['retry', 'ack']);
+  await runner.act('gaffer:item:1', 'ack');
+  assert.equal(called, 1);
+  assert.equal(store.acks.size, 0);
+  runner.stop();
+
+  store.replace('herd', [{ key: 'beat:w1:p1', kind: 'text', title: 's', state: 'needs-you' }]);
+  assert.equal(store.get('beat:w1:p1').actions, undefined);
+
+  store.put({ key: 'job:copy', source: 'push', kind: 'text', title: 'copy', state: 'needs-you', detail: 'which disk?' });
+  assert.deepEqual(await runner.act('job:copy', 'ack'), { ok: true });
+  assert.equal(store.get('job:copy').state, 'idle');
+  store.put({ key: 'job:copy', source: 'push', kind: 'text', title: 'copy', state: 'needs-you', detail: 'now which folder?' });
+  assert.equal(store.get('job:copy').state, 'needs-you');
+});
+
+test('ack: persisted and restored', async () => {
+  const { SignalStore } = await import('../lib/signals.js');
+  const os = await import('node:os'); const fs = await import('node:fs/promises'); const path = await import('node:path');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'acks-'));
+  const file = path.join(dir, 'acks.json');
+  const a = new SignalStore();
+  await a.loadAcks(file);
+  a.replace('svc', [{ key: 'svc:http', kind: 'list', title: 'endpoints', state: 'alarm', detail: '1 down' }]);
+  assert.equal(a.ack('svc:http'), true);
+  await a.ackWrite;
+  const b = new SignalStore();
+  await b.loadAcks(file);
+  b.replace('svc', [{ key: 'svc:http', kind: 'list', title: 'endpoints', state: 'alarm', detail: '1 down' }]);
+  assert.equal(b.get('svc:http').acked, true);
+});
+
+test('broadcast: frames are coalesced, urgent ones are not, a stuck client is skipped then dropped', async () => {
+  const { SignalStore } = await import('../lib/signals.js');
+  const store = new SignalStore();
+  const mk = (queued = 0) => ({ n: 0, writableLength: queued, destroyed: false, write() { this.n++; }, destroy() { this.destroyed = true; } });
+  const ok = mk(), slow = mk(300 * 1024), dead = mk(5 * 1024 * 1024);
+  store.clients.add(ok); store.clients.add(slow); store.clients.add(dead);
+  store.replace('sys', [{ key: 'sys:cpu', kind: 'gauge', title: 'cpu', state: 'ok', value: 1 }]);
+  assert.equal(ok.n, 1);          // first frame goes at once
+  assert.equal(slow.n, 0);        // backlog: skipped
+  assert.equal(dead.destroyed, true);
+  assert.equal(store.clients.has(dead), false);
+  store.replace('sys', [{ key: 'sys:cpu', kind: 'gauge', title: 'cpu', state: 'ok', value: 2 }]);
+  store.replace('sys', [{ key: 'sys:cpu', kind: 'gauge', title: 'cpu', state: 'ok', value: 3 }]);
+  assert.equal(ok.n, 1);          // held for the frame window
+  store.broadcast(['sys:cpu'], { urgent: true });
+  assert.equal(ok.n, 2);
+  clearTimeout(store.frameTimer);
+});
+
+test('owned: a probe keeps its keys and its prefix; pushed keys stay the push door\'s', () => {
+  const s = new SignalStore();
+  s.replace('services', [{ key: 'svc:http', kind: 'list', title: 'endpoints', state: 'ok' }]);
+  s.put({ key: 'job:cleanup', source: 'push', kind: 'job', title: 'cleanup', state: 'busy' });
+  assert.equal(s.owned('svc:http'), true);
+  assert.equal(s.owned('svc:invented'), true, 'same prefix as a probe');
+  assert.equal(s.owned('job:cleanup'), false);
+  assert.equal(s.owned('job:other'), false);
+});
+
+test('services: a unit is amber only while its restart count is moving', async () => {
+  const { restartingLately } = await import('../lib/probes/services.js');
+  const t0 = 1_000_000_000;
+  assert.equal(restartingLately('u', 6, t0), false, 'an old count is a baseline, not news');
+  assert.equal(restartingLately('u', 6, t0 + 60_000), false);
+  assert.equal(restartingLately('u', 7, t0 + 120_000), true, 'it just restarted');
+  assert.equal(restartingLately('u', 7, t0 + 120_000 + 29 * 60_000), true);
+  assert.equal(restartingLately('u', 7, t0 + 120_000 + 31 * 60_000), false, 'settled');
+  assert.equal(restartingLately('u', 0, t0 + 3 * 3600_000), false, 'counter reset');
+});

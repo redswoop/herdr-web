@@ -796,6 +796,12 @@ test('pi command manifest: thinking levels, models from models-store.json as pro
     assert.deepEqual(by.model.values, ['llama.cpp/qwen3.8-27b', 'llama.cpp/bonsai', 'openai/gpt-5']);
     assert.equal(by.new.effect, 'session');
     assert.equal(by.resume.ui, 'resume');
+    // providers written by hand in models.json are appended after the fetched ones
+    await fsp.writeFile(path.join(dir, 'models.json'), JSON.stringify({
+      providers: { mospeada: { baseUrl: 'http://x/v1', models: [{ id: 'qwen4-35b' }, { name: 'no id' }] }, 'llama.cpp': { models: [{ id: 'bonsai' }] } },
+    }));
+    assert.deepEqual((await pi.commands()).find((c) => c.verb === 'model').values,
+      ['llama.cpp/qwen3.8-27b', 'llama.cpp/bonsai', 'openai/gpt-5', 'mospeada/qwen4-35b']);
     // no store at all: no model verb (a bare /model would open pi's selector UI)
     process.env.PI_CODING_AGENT_DIR = path.join(dir, 'nope');
     assert.ok(!(await pi.commands()).some((c) => c.verb === 'model'));

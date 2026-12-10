@@ -12,6 +12,7 @@ import { WIDE, useMediaQuery } from './hooks/useMediaQuery';
 import { usePush } from './hooks/usePush';
 import { useRoster } from './hooks/useRoster';
 import type { SpawnTarget } from './spawn';
+import { installFocus } from './focus';
 
 function routeFromHash(): { pane: string | null; file: string | null } {
   const m = location.hash.match(/^#\/agent\/([^/]+)(?:\/file\/(.+))?$/);
@@ -53,6 +54,9 @@ export default function App() {
     addEventListener('hashchange', onHash);
     return () => removeEventListener('hashchange', onHash);
   }, []);
+
+  // composer/card is home for the keyboard; Tab steps between regions (focus.ts)
+  useEffect(() => installFocus(), []);
 
   // tab-title badge: blocked count
   useEffect(() => {

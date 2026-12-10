@@ -492,7 +492,7 @@ export function Deck({ snap, live, roster, onSelect, act }: { snap: SignalSnapsh
             ) : pr.state === 'alarm' || pr.state === 'down' ? (
               <Text style={[styles.cellN, { color: t.colors.blocked }]}>✕</Text>
             ) : (
-              <Text style={[styles.cellN, { color: t.colors.sub }]}>{pr.state === 'ok' ? 'done' : 'idle'}</Text>
+              <Text style={[styles.cellN, { color: t.colors.sub }]}>{pr.acked ? `${pr.was === 'down' ? 'offline' : pr.was === 'needs-you' ? 'paused' : 'failed'} ✓` : pr.state === 'ok' ? 'done' : 'idle'}</Text>
             )}
           </Cell>
         ))}
