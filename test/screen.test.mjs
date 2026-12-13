@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   parseMenuScreen, parseCursorMenuScreen, parsePiMenuScreen, isPiInputDialog, parseGrokMenuScreen, parseMenuFor, isGrokProjectPicker, isGrokModalOverlay,
   isGrokPlanApproval, parseGrokPlanApproval,
-  parseRewindScreen, parseMode, composerText, typedComposerText, trimSalvage,
+  parseRewindScreen, parseMode, composerText, claudeDraftText, typedComposerText, trimSalvage,
 } from '../lib/screen.js';
 
 // ---------- claude ❯ menus ----------
@@ -823,3 +823,181 @@ test('claude single-select: a prose line "Submit" in the detail is not a Submit 
   assert.equal(after.options[1].description, 'Submit');
 });
 
+
+// ---------- claude 2.1.346 AskUserQuestion (captured live 2026-12-13) ----------
+// The form was redrawn: an "Ask · Header" title row, the free-text row as
+// the last option with no rule and no "Chat about this", a footer that leads
+// with navigation. The session file no longer holds the pending call, so
+// these screens are all a card has to go on.
+
+
+test('claude 2.1.346 ask: title row, free-text row is the last option', () => {
+  const m = parseMenuScreen(`
+❯ lets go with another one
+
+${RULE}
+  Ask · Fruit
+
+  Which fruit?
+  ❯ 1. Apple
+       A crisp, round pome fruit, often red, green or yellow.
+    2. Banana
+       A long, curved fruit with soft, sweet flesh and a yellow peel.
+    3. Cherry
+       A small, round stone fruit that is usually red or dark.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+${'─'.repeat(40)} Fruit picker test ─
+`);
+  assert.equal(m.form, 'ask');
+  assert.equal(m.header, 'Fruit');
+  assert.equal(m.question, 'Which fruit?');
+  assert.equal(m.detail, '', 'the title row is chrome, not detail');
+  assert.deepEqual(m.options.map((o) => o.label), ['Apple', 'Banana', 'Cherry', 'Type something else']);
+  assert.deepEqual(m.options.map((o) => !!o.input), [false, false, false, true]);
+  assert.equal(m.options[0].selected, true);
+  assert.match(m.options[1].description, /^A long, curved fruit/);
+  assert.equal(m.submit, undefined);
+});
+
+test('claude 2.1.346 ask: typed-into free-text row is still the input row', () => {
+  const m = parseMenuScreen(`
+${RULE}
+  Ask · Grain
+
+  Which grain?
+    1. Rice
+       A mild, versatile grain.
+    2. Oats
+       A hearty grain.
+  ❯ 3. Quinoa 7
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel
+${RULE}
+`);
+  assert.equal(m.options[2].label, 'Quinoa 7');
+  assert.equal(m.options[2].input, true);
+});
+
+test('claude 2.1.346 multi-select: boxes, Submit row, no Enter hint in the footer', () => {
+  const m = parseMenuScreen(`
+${RULE}
+  Ask · Toppings
+
+  Which toppings?
+  ❯ 1. [✔] Cheese
+           Melted mozzarella.
+    2. [ ] Olives
+           Briny olives.
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel
+${RULE}
+`);
+  assert.equal(m.form, 'ask');
+  assert.deepEqual(m.submit, { after: 3, selected: false });
+  assert.equal(m.options[2].input, true);
+  assert.equal(m.options[0].label, '[✔] Cheese');
+});
+
+test('claude 2.1.346 several questions: tab row, "Next" commits a multi-select, review tab', () => {
+  const q2 = parseMenuScreen(`
+${RULE}
+  Ask  Color ✔   Size   Submit
+
+  Which sizes?
+    1. [ ] Small
+           The compact option.
+    2. [ ] Large
+           The roomy option.
+    3. [ ] Type something else
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel
+${RULE}
+`);
+  assert.equal(q2.form, 'ask');
+  assert.equal(q2.header, 'Color ✔ / Size / Submit');
+  assert.equal(q2.question, 'Which sizes?');
+  assert.deepEqual(q2.submit, { after: 3, selected: true, label: 'Next' });
+
+  const review = parseMenuScreen(`
+${RULE}
+  Ask  Color ✔   Size ✔   Submit
+
+  Color:  Blue
+  Size:   Small
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+${RULE}
+`);
+  assert.equal(review.question, 'Review your answers');
+  assert.equal(review.detail, 'Color:  Blue\nSize:   Small');
+  assert.deepEqual(review.options.map((o) => o.label), ['Submit answers', 'Cancel']);
+  assert.ok(!review.options.some((o) => o.input), 'Cancel is not a free-text row');
+});
+
+test('claude menu: a numbered list in the prose above the menu does not hide it', () => {
+  // a plan with numbered steps, then the approval prompt (2.1.346)
+  const plan = parseMenuScreen(`
+   Steps
+
+   1. Create hello.txt in the working directory with the content hi.
+   2. Run exactly: curl -s https://example.com -o page.html
+   3. Verify: cat hello.txt prints hi.
+  ${'╌'.repeat(50)}
+  ${RULE}
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Yes, manually approve edits
+     3. Tell Claude what to change
+        shift+tab to approve with this feedback
+
+   ctrl+g to edit in VS Code · ~/.claude/plans/x.md · esc to cancel
+${RULE}
+`);
+  assert.equal(plan.question, 'Would you like to proceed?');
+  assert.equal(plan.options.length, 3);
+  assert.equal(plan.options[2].input, true);
+  // the agent's own list, then a question
+  const ask = parseMenuScreen(`
+● Two ways to go:
+  1. Keep the old one.
+  2. Train a new one.
+  3. Skip it.
+
+${RULE}
+  Ask · LoRA
+
+  Which one?
+  ❯ 1. Old
+    2. New
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+`);
+  assert.deepEqual(ask.options.map((o) => o.label), ['Old', 'New', 'Type something else']);
+  // a prose list with no menu under it is still nothing
+  assert.equal(parseMenuScreen('  1. a\n  2. b\n  1. c\n  2. d\n'), null);
+});
+
+test('claude draft text: the composer row, never the sent echo or a menu cursor', () => {
+  const box = (draft, name = '') => `${'─'.repeat(40)}${name ? ` ${name} ─` : ''}\n❯${draft ? ` ${draft}` : ''}\n${'─'.repeat(44)}\n  ⏵⏵ auto mode on (shift+tab to cycle)\n`;
+  // text stranded in the composer (the Enter got eaten)
+  assert.equal(claudeDraftText(`● done\n\n${box('lets go with another')}`), 'lets go with another');
+  assert.equal(claudeDraftText(box('named too', 'Fruit picker test')), 'named too');
+  // a draft that wrapped onto a second row
+  assert.equal(claudeDraftText(`${'─'.repeat(40)}\n❯ first line\n  second line\n${'─'.repeat(40)}\n`), 'first line\nsecond line');
+  // sent: the echo sits in the transcript, the composer is empty
+  assert.equal(claudeDraftText(`❯ lets go with another\n\n✻ Thinking…\n\n${box('')}`), '');
+  // sent, and a question is already up: the last ❯ row is the menu cursor
+  assert.equal(claudeDraftText(`❯ lets go with another\n\n${'─'.repeat(40)}\n  Ask · Fruit\n\n  Which fruit?\n  ❯ 1. Apple\n    2. Banana\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n`), null);
+  // …and with no composer drawn at all the echo alone is not a draft
+  assert.equal(claudeDraftText('❯ lets go with another\n\n● Working on it\n'), null);
+});

@@ -11,7 +11,7 @@ import { adapterFor, lastTurnAt, readEvents, readEventsCached, listSessions, cla
 import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
 import { liteEvents, trimEvents, windowEvents } from './lib/transcript-window.js';
 import {
-  parseMenuScreen, parseMenuFor, codexComposerText, piComposerText, isGrokProjectPicker, isGrokModalOverlay,
+  parseMenuScreen, parseMenuFor, codexComposerText, piComposerText, claudeDraftText, isGrokProjectPicker, isGrokModalOverlay,
   isGrokPlanApproval, parseGrokPlanApproval, parseRewindScreen, isPiInputDialog,
   composerText, typedComposerText, parseMode, MODES, trimSalvage,
 } from './lib/screen.js';
@@ -511,7 +511,7 @@ async function readScreenAnsi(paneId) {
 // and submits (reject-with-feedback). Returns true, or null when the screen no
 // longer holds a matching menu — the caller 409s.
 // (a multi-select's free-text row carries a box too: "[ ] Type something")
-const INPUT_PLACEHOLDER = /^(\[[ ✔✓x]\]\s+)?(Tell Claude what to change|Type something\.?)$/;
+const INPUT_PLACEHOLDER = /^(\[[ ✔✓x]\]\s+)?(Tell Claude what to change|Type something(?: else)?\.?)$/;
 async function answerByNav(paneId, { option, feedback, kind }) {
   if (kind === 'grok') {
     if (isGrokPlanApproval(await readScreen(paneId))) {
@@ -637,6 +637,7 @@ async function submitMultiSelect(paneId, kind) {
     if (!menu?.submit) return null;
   }
   if (!menu.submit.selected) return null;
+  const asked = menu.question;
   await send(['Enter']);
   // the review step: a plain numbered menu whose first row is "Submit answers"
   for (let i = 0; i < 10; i += 1) {
@@ -644,9 +645,15 @@ async function submitMultiSelect(paneId, kind) {
     const screen = await readScreen(paneId);
     const confirm = parseMenuFor(kind, screen);
     if (confirm && /^Submit answers/.test(confirm.options[0]?.label ?? '')) {
+      // claude 2.1.346: the review is the closing tab of a several-question
+      // form, reached from a single-select last question just the same, so
+      // it gets its own card (it lists the answers) instead of a blind Enter
+      if (confirm.form === 'ask') return true;
       if (!(await answerByNav(paneId, { option: 1, kind }))) return null;
       return true;
     }
+    // "Next" on a several-question form: the next question is up
+    if (confirm && confirm.question !== asked) return true;
     if (!/Review your answers|Ready to submit/.test(screen) && !confirm) return true; // no review step
   }
   // still drawn with its Submit row after all that: the Enter never landed
@@ -1348,8 +1355,11 @@ async function dismissOverlay(paneId, kind) {
 // fullscreen viewer swallows the text entirely while it's open. Peek at the
 // screen shortly after and heal all three: nudge Enter when stranded, retype
 // when vanished, Escape the overlay first when one owns the pane. Screen grammar this relies on: grok's composer is boxed
-// (`│ ❯ …`), its sent-message echo is a bare `❯ …`; claude's composer is a
-// bare `❯ …` and its echo uses `>`. Retype ONLY while the pane still looks
+// (`│ ❯ …`), its sent-message echo is a bare `❯ …`; claude's composer is the
+// `❯ …` row inside the prompt box (directly under a rule) and its echo is a
+// bare `❯ …` out in the transcript — the echo was `>` once, and reading it
+// as a stranded draft nudged an Enter into every turn a web prompt started
+// (claudeDraftText in lib/screen.js). Retype ONLY while the pane still looks
 // untouched (empty composer + agent not busy) so a slow-rendering send or a
 // user typing in the TUI can never be double-sent.
 async function verifyPromptLanded(paneId, text, attempt = 1) {
@@ -1384,17 +1394,20 @@ async function verifyPromptLanded(paneId, text, attempt = 1) {
       }
       return;
     }
-    const stranded = lines.some((l) => {
-      if (!l.includes('❯') || !textOf(l).startsWith(head)) return false;
-      return kind === 'grok' ? boxed(l) : true; // grok's bare ❯ is a sent echo
-    });
+    // grok's composer is the boxed ❯ row (its bare ❯ is a sent echo);
+    // claude's is the ❯ row inside the prompt box — its echo is a bare ❯ too
+    const composer = (s) => {
+      if (kind === 'grok') return s.split('\n').filter((l) => boxed(l) && textOf(l).startsWith(head)).map(textOf).join('\n');
+      const draft = norm(claudeDraftText(s) ?? '').trim();
+      return draft.startsWith(head) ? draft : '';
+    };
+    const stranded = !!composer(screen);
     if (stranded) {
       // Stranded, or still arriving? A pane whose claude has parked its
       // conversation into a background worker relays keystrokes to it and
       // lags: 800ms in, the composer showed "Hell" of a "Hello" and the nudge
       // submitted the fragment. Re-read once; nudge only a composer that has
       // stopped changing, otherwise come back for another look.
-      const composer = (s) => s.split('\n').filter((l) => l.includes('❯') && textOf(l).startsWith(head)).map(textOf).join('\n');
       const before = composer(screen);
       await new Promise((r) => setTimeout(r, 500));
       const again = composer(await readScreen(paneId));

@@ -357,8 +357,9 @@ export type BlockedCtx =
        *  nothing — answer with {option}, never keys */
       nav?: true;
       /** multi-select ask: the unnumbered "Submit" cursor row that commits the
-       *  ticked boxes, drawn right after option `after` */
-      submit?: { after: number; selected: boolean };
+       *  ticked boxes, drawn right after option `after`; it reads "Next"
+       *  (label) when the form has more questions to go */
+      submit?: { after: number; selected: boolean; label?: 'Next' };
       /** options scrolled under the pinned Submit/Chat footer (short pane): numbering has holes */
       scrolled?: boolean;
     }

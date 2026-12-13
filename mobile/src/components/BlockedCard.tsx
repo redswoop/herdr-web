@@ -186,6 +186,13 @@ export function BlockedCard({
               </Pressable>
             </>
           )}
+          {!!ctx.submit &&
+            // multi-select drawn on screen: the rows above toggle their [ ]
+            // boxes (and the card re-reads them), only this row commits
+            opt('done', ctx.submit.label === 'Next' ? 'next ⏎' : 'done ⏎', { submit: true }, {
+              cls: 'confirm',
+              desc: 'multi-select: taps toggle',
+            })}
         </View>
       </Frame>
     );
