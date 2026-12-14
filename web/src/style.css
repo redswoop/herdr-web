@@ -618,6 +618,9 @@ button.mode-chip.busy { opacity: 0.5; }
   font-size: calc(0.88em * var(--fs-code)); font-family: var(--mono);
 }
 .msg pre code { background: none; padding: 0; }
+/* a fence with an over-long line and no columns to keep (fenceWraps): a
+   prompt or a one-liner wraps instead of becoming a sideways scroller */
+pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* tap a highlighted chip (inline code, bold, fence) to copy it */
 .msg code, .msg strong, .msg pre {
   cursor: pointer;

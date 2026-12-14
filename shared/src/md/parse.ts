@@ -48,6 +48,29 @@ export function fenceRuns(text: string): FenceRun[] {
   return out;
 }
 
+/** A fence with no line longer than this fits a desktop bubble; narrower
+ *  screens scroll it as they always have. */
+const FENCE_FITS = 100;
+const FENCE_BOX = /[│┃║├┤┬┴┼┌┐└┘╭╮╰╯─━═╌]{2}|^\s*[+|].*[+|]\s*$/m;
+const FENCE_GAP = /\S {2,}\S/;
+
+/** Should a fenced block soft-wrap instead of scrolling sideways?
+ *
+ *  A sideways scroll protects one thing: characters lining up with the lines
+ *  above and below (a table, a tree, aligned trailing comments). A block with
+ *  an over-long line and no such columns is a prompt, a search string or a
+ *  shell one-liner, and reads better wrapped, the way the TUI and Capra
+ *  already show it. Display only: the copied text is the block's own.
+ *  The language tag is no help (most fences carry none, and the tagged ones go
+ *  both ways), so this reads the text. */
+export function fenceWraps(text: string): boolean {
+  const lines = text.split('\n').filter((l) => l.trim());
+  if (!lines.some((l) => l.length > FENCE_FITS)) return false;
+  if (FENCE_BOX.test(text)) return false;
+  const gapped = lines.filter((l) => FENCE_GAP.test(l)).length;
+  return !(lines.length >= 3 && gapped >= Math.max(2, lines.length * 0.4));
+}
+
 /** shed trailing punctuation plus unbalanced closing parens */
 export function shed(s: string): string {
   for (;;) {

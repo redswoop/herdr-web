@@ -1,5 +1,5 @@
 import type { Align, Block, Inline } from './parse';
-import { fenceRuns, parseMd } from './parse';
+import { fenceRuns, fenceWraps, parseMd } from './parse';
 
 export function esc(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -63,7 +63,7 @@ export function mdToHtml(blocks: Block[], opts: MdOpts = {}): string {
   return blocks
     .map((b) => {
       if (b.type === 'code') {
-        return `<pre><code>${linkifyFence(b.text)}</code></pre>`;
+        return `<pre${fenceWraps(b.text) ? ' class="wrap"' : ''}><code>${linkifyFence(b.text)}</code></pre>`;
       }
       if (b.type === 'image') {
         const url = opts.image ? (/^https?:\/\//.test(b.src) ? b.src : opts.image(b.src)) : null;

@@ -79,6 +79,27 @@ describe('parseMd + md()', () => {
     expect(html).toContain('</a>&quot;');
   });
 
+  it('wraps a fence that has a long line and no columns to keep', async () => {
+    const { fenceWraps } = await import('../src/md/parse');
+    const prompt = 'A photograph of a woman lying on an unmade bed, '.repeat(6).trim();
+    expect(fenceWraps(prompt)).toBe(true);
+    expect(fenceWraps(`ssh -t box 'sudo launchctl bootout system/com.apple.screensharing; sudo launchctl disable system/com.apple.screensharing'`)).toBe(true);
+    // ordinary code that fits is left alone, whatever is in it
+    expect(fenceWraps('const a = 1;\nconst b = 2;')).toBe(false);
+    // a tree keeps its scroll
+    expect(fenceWraps(`app\n   ├─ text: Skia SkParagraph       ← Flutter's text engine: shaping, fallback, bidi, rich text and more besides\n   └─ paint`)).toBe(false);
+    // aligned trailing comments keep it too
+    const yaml = [
+      'megapixels: {min: 4, native: 16, max: 20}   # what the model was trained for (1 MP = 1024²); null = source default',
+      'steps: 8                                    # turbo',
+      'cfg: 1.0                                    # fixed',
+    ].join('\n');
+    expect(fenceWraps(yaml)).toBe(false);
+    // one stray double space in a paragraph is not a table
+    expect(fenceWraps(`${prompt}  ${prompt}\n\n${prompt}`)).toBe(true);
+    expect(md('```\n' + prompt + '\n```')).toContain('<pre class="wrap"><code>');
+  });
+
   it('splits fenced text into tappable runs', async () => {
     const { fenceRuns } = await import('../src/md/parse');
     expect(fenceRuns('open https://stormer.ts.net:7683/link?token=x.\nthen https://b.io)')).toEqual([
