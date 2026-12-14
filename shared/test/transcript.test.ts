@@ -3,6 +3,49 @@ import { answerAsked, buildNodes, fmtDur, fmtTok, stepFile, stepLabel, stepSumma
 import type { Item, TEvent } from '../src/types';
 
 describe('buildNodes', () => {
+  // pi: a tool that returned pictures, a prompt with a paste (lib/media.js
+  // turned the inline base64 into paths)
+  it('inline pictures become a thumbnail card where they happened', () => {
+    const ev = (key: number, e: TEvent): Item => ({ type: 'event', ev: e, key, at: 1e12 + key });
+    const nodes = buildNodes(
+      [
+        ev(1, { kind: 'user', text: 'like this [image]', images: ['/m/s/a-1.png'] }),
+        ev(2, { kind: 'tool_use', name: 'mcp__desk__spray', text: '', id: 's', input: {} }),
+        ev(3, { kind: 'tool_result', text: 'rolled 2', id: 's' }),
+        ev(4, { kind: 'tool_use', name: 'mcp__desk__look', text: '', id: 'l', input: {} }),
+        ev(5, { kind: 'tool_result', text: 'picture 1\n[image]', id: 'l', images: ['/m/s/b-1.jpg', '/m/s/b-2.jpg'] }),
+        ev(6, { kind: 'assistant', text: 'the second one' }),
+      ],
+      false,
+    );
+    expect(nodes.map((n) => n.type)).toEqual(['item', 'files', 'group', 'files', 'item']);
+    const [, pasted, group, looked] = nodes;
+    expect(pasted.type === 'files' && pasted.files).toEqual(['/m/s/a-1.png']);
+    expect(looked.type === 'files' && looked.files).toEqual(['/m/s/b-1.jpg', '/m/s/b-2.jpg']);
+    expect(looked.type === 'files' && looked.attach).toBe(false);
+    // the look step still has its text result inside the group
+    expect(group.type === 'group' && group.steps.map((s) => s.type === 'tool' && s.result)).toEqual(['rolled 2', 'picture 1\n[image]']);
+  });
+
+  it('parallel calls: the picture card waits for the group, results never strand', () => {
+    const ev = (key: number, e: TEvent): Item => ({ type: 'event', ev: e, key, at: 1e12 + key });
+    const nodes = buildNodes(
+      [
+        ev(1, { kind: 'user', text: 'compare' }),
+        ev(2, { kind: 'tool_use', name: 'look', text: '', id: 'a', input: {} }),
+        ev(3, { kind: 'tool_use', name: 'look', text: '', id: 'b', input: {} }),
+        ev(4, { kind: 'tool_result', text: 'A', id: 'a', images: ['/m/s/a.jpg'] }),
+        ev(5, { kind: 'tool_result', text: 'B', id: 'b', images: ['/m/s/b.jpg'] }),
+      ],
+      true,
+    );
+    // …and both results' pictures share one card
+    expect(nodes.map((n) => n.type)).toEqual(['item', 'group', 'files']);
+    expect(nodes[2].type === 'files' && nodes[2].files).toEqual(['/m/s/a.jpg', '/m/s/b.jpg']);
+    const g = nodes[1];
+    expect(g.type === 'group' && g.steps.map((s) => s.type === 'tool' && s.result)).toEqual(['A', 'B']);
+  });
+
   it('groups thoughts and tools', () => {
     const items: Item[] = [
       { type: 'mine', mine: { key: 1, text: 'hi', state: 'confirmed' }, at: 1e12 },

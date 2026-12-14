@@ -51,9 +51,18 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
     sawWork: boolean;
   } | null = null;
 
+  let held: Node[] = []; // picture cards waiting for their group to close
   const flushGroup = () => {
     if (group) nodes.push({ type: 'group', ...group });
     group = null;
+    // several results of one group (parallel Reads of screenshots): one grid,
+    // not a column of full-size singles
+    const first = held[0];
+    if (first?.type === 'files') {
+      const files = held.flatMap((n) => (n.type === 'files' ? n.files : []));
+      nodes.push({ ...first, files });
+    }
+    held = [];
   };
   const flushTurn = () => {
     if (!turn) return;
@@ -65,6 +74,17 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
       nodes.push({ type: 'meta', key: `t${turn.key}`, dur, tok, ctx: turn.ctx });
     }
     turn = null;
+  };
+
+  // pictures a record carried inline (pi paints a tool's images in its TUI):
+  // shown where they happened, as the same thumbnail card a sent file gets
+  // — right after the step that produced them. A group with calls still out
+  // (parallel tool calls) keeps the card until they are back: closing it
+  // early would strand their results in a second group.
+  const pushPics = (e: { images?: string[] }, key: number | string) => {
+    if (!e.images?.length) return;
+    held.push({ type: 'files', key: `i${key}`, files: e.images, caption: '', attach: false, proactive: false });
+    if (!group?.steps.some((s) => s.type === 'tool' && s.result === null)) flushGroup();
   };
 
   for (const it of items) {
@@ -82,6 +102,7 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
         sawWork: false,
       };
       nodes.push({ type: 'item', key: turn.key, item: it });
+      if (it.type === 'event') pushPics(it.ev, it.key);
       continue;
     }
 
@@ -170,6 +191,7 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
         if (call) {
           call.result = e.text;
           group.endAt = Math.max(group.endAt, it.at);
+          pushPics(e, key);
           continue;
         }
       }
@@ -187,11 +209,13 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
           result: null,
         });
       } else group.steps.push({ type: 'result', key, text: e.text });
+      pushPics(e, key);
       continue;
     }
 
     flushGroup();
     nodes.push({ type: 'item', key: `e${key}`, item: it });
+    pushPics(e, key);
   }
   flushGroup();
   if (!working) flushTurn();

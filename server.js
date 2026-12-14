@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rpc, subscribe, isPromptable, agentProcess, tabPanes } from './lib/herdr.js';
-import { adapterFor, lastTurnAt, readEvents, readEventsCached, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
+import { adapterFor, lastTurnAt, readEvents, readEventsCached, forgetParsed, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
+import { MEDIA_DIR, sweepMedia } from './lib/media.js';
 import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
 import { liteEvents, trimEvents, windowEvents } from './lib/transcript-window.js';
 import {
@@ -1725,6 +1726,14 @@ const UPLOAD_EXT = {
   'application/zip': '.zip', 'application/gzip': '.gz',
   'application/octet-stream': '.bin',
 };
+
+// Pictures lifted out of session files (lib/media.js): a cache, so a sweep
+// only costs a re-extract — but the parsed events still name the swept files,
+// hence the forget.
+demoAllowDir(MEDIA_DIR);
+const sweepTranscriptMedia = () => sweepMedia().then((swept) => { if (swept) forgetParsed(); }).catch(() => {});
+sweepTranscriptMedia();
+setInterval(sweepTranscriptMedia, 24 * 60 * 60 * 1000).unref();
 
 // Pastes are ephemeral but the files never were: without a sweep the dir
 // grows without bound on a box that doesn't reboot. A day is plenty — the

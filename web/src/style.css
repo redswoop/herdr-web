@@ -629,6 +629,8 @@ button.mode-chip.busy { opacity: 0.5; }
   padding: 10px 14px;
 }
 .msg.assistant { align-self: stretch; padding: 0 2px; }
+/* a progress line claude wrote in place of its thinking: same tag the TUI prints */
+.msg.assistant.summary::after { content: " · summary"; color: var(--sub); font-size: 0.85em; user-select: none; -webkit-user-select: none; }
 .msg.assistant pre, .aux .body pre {
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -1017,7 +1019,9 @@ textarea::placeholder { color: var(--sub); }
 .dialog-mirror .screen { border-bottom: none; max-height: 38dvh; }
 
 /* ---------- sent files (SendUserFile) ---------- */
-.sent-files { align-self: flex-start; max-width: 88%; display: flex; flex-direction: column; gap: 6px; }
+/* a definite width: shrink-to-fit gave a caption-less card (pictures out of a
+   pi tool result) nothing to size its auto-fill grid by — one 140px column */
+.sent-files { align-self: flex-start; width: 88%; display: flex; flex-direction: column; gap: 6px; }
 .sent-caption { font-size: calc(13px * var(--fs)); color: var(--sub); }
 .sent-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
 .sent-thumbs.solo { grid-template-columns: minmax(0, 520px); }

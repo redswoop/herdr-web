@@ -300,7 +300,7 @@ const EventNode = memo(function EventNode({ ev }: { ev: TEvent }) {
     return <div className="msg user" dangerouslySetInnerHTML={{ __html: md(ev.text) }} />;
   }
   if (ev.kind === 'assistant') {
-    return <div className="msg assistant" dangerouslySetInnerHTML={{ __html: md(ev.text) }} />;
+    return <div className={`msg assistant${ev.summary ? ' summary' : ''}`} dangerouslySetInnerHTML={{ __html: md(ev.text) }} />;
   }
   return (
     <details className="aux">

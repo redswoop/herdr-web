@@ -192,6 +192,34 @@ test('claude assistant blocks carry usage + msgId; sidechains dropped', () => {
   assert.deepEqual(claude.translate({ type: 'assistant', isSidechain: true, message: { content: [] } }), []);
 });
 
+// records from a 2.1.346 session (2026-12-13): the signed-only block every
+// message opens with, then the progress line the TUI prints as "● … · summary"
+test('claude thinking: an "updates" line is a statement, raw reasoning stays a thought, empty is dropped', () => {
+  const rec = (content, extra = {}) => ({
+    type: 'assistant',
+    timestamp: '2026-12-14T00:12:36.623Z',
+    ...extra,
+    message: { id: 'msg_2', model: 'claude-fable-5-2', content },
+  });
+  assert.deepEqual(
+    claude.translate(rec([{ type: 'thinking', thinking: '', signature: 'CAQS' }], { thinkingDisplay: 'updates' })),
+    [],
+  );
+  const [said] = claude.translate(rec(
+    [{ type: 'thinking', thinking: 'Found the turn in the darkroom jsonl.', signature: 'CAQS' }],
+    { thinkingDisplay: 'updates', staysIfReplyIsCut: true },
+  ));
+  assert.equal(said.kind, 'assistant');
+  assert.equal(said.summary, true);
+  assert.equal(said.text, 'Found the turn in the darkroom jsonl.');
+  // older sessions: the block is the model's reasoning, not something it said
+  const [raw] = claude.translate(rec([{ type: 'thinking', thinking: 'let me think about this' }]));
+  assert.equal(raw.kind, 'thought');
+  assert.equal(raw.summary, undefined);
+  // a real text block is never tagged
+  assert.equal(claude.translate(rec([{ type: 'text', text: 'hi' }], { thinkingDisplay: 'updates' }))[0].summary, undefined);
+});
+
 test('claude reports a command deck; verbs are unique and each fires or opens a panel', () => {
   const cmds = claude.commands;
   assert.ok(cmds.length > 0);

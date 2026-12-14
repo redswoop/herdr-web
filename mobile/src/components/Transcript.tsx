@@ -363,6 +363,8 @@ const EventNode = memo(function EventNode({
       <CopyBubble text={ev.text} nodeKey={nodeKey} style={[styles.msg, styles.assistant, mdIsWide(ev.text) && styles.msgWide]}>
         {t.cyber && <View style={styles.diamond} />}
         <MdView src={ev.text} onOpenFile={onOpenFile} />
+        {/* a progress line claude wrote in place of its thinking — the TUI's "· summary" */}
+        {ev.summary && <Text style={styles.sumTag}>summary</Text>}
       </CopyBubble>
     );
   }
@@ -728,6 +730,7 @@ const makeStyles = (t: Tokens) =>
         borderRadius: 0,
       }
     : { alignSelf: 'flex-start', backgroundColor: t.colors.surface },
+  sumTag: { ...t.font(t.cyber ? 'mono' : 'ui'), ...t.hud, color: t.colors.sub, fontSize: t.sz('chat', 11), marginTop: 3 },
   diamond: {
     position: 'absolute',
     left: -4,

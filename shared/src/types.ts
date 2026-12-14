@@ -234,6 +234,12 @@ export interface TEvent {
   /** claude: model id + effort level of the API call that produced this */
   model?: string;
   effort?: string;
+  /** assistant: a progress line claude wrote in place of its thinking — the
+   *  TUI prints it as a statement tagged "summary" */
+  summary?: boolean;
+  /** pictures the record carried inline (pi: a tool that returned images, a
+   *  pasted one) — absolute paths on the host, written out by the server */
+  images?: string[];
   /** tool_result: the tool call failed or was refused */
   error?: boolean;
   /** tool_result of an AskUserQuestion: the picks, keyed by question text */
