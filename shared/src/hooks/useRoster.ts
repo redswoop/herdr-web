@@ -180,7 +180,13 @@ function qualify(r: Roster, server: ServerConf, primary: boolean): Roster {
     host: id,
   }));
   const workspaces: Workspace[] = (r.workspaces ?? []).map((w) => ({ ...w, workspaceId: q(w.workspaceId), host: id }));
-  const tabs: Tab[] = (r.tabs ?? []).map((t) => ({ ...t, tabId: q(t.tabId), workspaceId: q(t.workspaceId), host: id }));
+  const tabs: Tab[] = (r.tabs ?? []).map((t) => ({
+    ...t,
+    tabId: q(t.tabId),
+    workspaceId: q(t.workspaceId),
+    host: id,
+    ...(t.panes ? { panes: t.panes.map((p) => ({ ...p, paneId: q(p.paneId) })) } : {}),
+  }));
   return { ...r, agents, workspaces, tabs };
 }
 

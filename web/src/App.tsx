@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AgentView } from './components/AgentView';
+import { useCallback, useEffect, useState } from 'react';
+import { Columns } from './components/Columns';
 import { NewChatDialog } from './components/NewChatDialog';
 import { Overview } from './components/Overview';
 import { useSignals } from './hooks/useSignals';
@@ -21,6 +21,7 @@ function routeFromHash(): { pane: string | null; file: string | null } {
 }
 
 const HOME_VIEW_KEY = 'herdr.homeView';
+const SIDE_BY_SIDE_KEY = 'herdr.sideBySide';
 
 export default function App() {
   const { roster, connected, authNeeded, syncedAt, refresh, refreshing } = useRoster();
@@ -35,6 +36,24 @@ export default function App() {
   const [homeView, setHomeView] = useState<'list' | 'cards'>(() =>
     localStorage.getItem(HOME_VIEW_KEY) === 'cards' ? 'cards' : 'list',
   );
+  // a herdr tab's agents side by side (Columns); off = one chat at a time
+  const [sideBySide, setSideBySide] = useState(() => localStorage.getItem(SIDE_BY_SIDE_KEY) !== '0');
+  // the panes Columns actually has on screen together ([] = one chat)
+  const [beside, setBeside] = useState<string[]>([]);
+  const toggleSideBySide = () => {
+    setSideBySide((on) => {
+      localStorage.setItem(SIDE_BY_SIDE_KEY, on ? '0' : '1');
+      return !on;
+    });
+  };
+  // stepping between columns of one tab is not a page of history
+  const activate = useCallback((paneId: string) => {
+    history.replaceState(null, '', `#/agent/${encodeURIComponent(paneId)}`);
+    setRoute(routeFromHash());
+  }, []);
+  const goHome = useCallback(() => {
+    location.hash = '';
+  }, []);
   const [newChat, setNewChat] = useState<{ open: boolean; target?: SpawnTarget }>({ open: false });
 
   const pickHomeView = (v: 'list' | 'cards') => {
@@ -121,20 +140,28 @@ export default function App() {
     <div className="detail">
       {/* wide only: herdr's tab bar for this space — pills in its tab order */}
       {pane && agent && wide && (
-        <TabStrip roster={roster} agent={agent} onSelect={select} onNewChat={openNewChat} />
+        <TabStrip
+          roster={roster}
+          agent={agent}
+          beside={beside}
+          sideBySide={sideBySide}
+          onToggleSideBySide={toggleSideBySide}
+          onSelect={select}
+          onNewChat={openNewChat}
+        />
       )}
       {pane ? (
-        <AgentView
-          key={pane}
-          paneId={pane}
+        <Columns
+          pane={pane}
           agent={agent}
+          roster={roster}
           file={route.file}
           signals={signals.snap}
-          roster={roster}
           act={signals.act}
-          onBack={() => {
-            location.hash = '';
-          }}
+          sideBySide={sideBySide && wide}
+          onActivate={activate}
+          onShown={setBeside}
+          onBack={goHome}
         />
       ) : (
         overview()

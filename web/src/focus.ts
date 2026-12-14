@@ -5,6 +5,8 @@
    button. A chat that is waiting on a card (blocked prompt, rewind, resume)
    has the CARD as home instead: digits answer it, arrows walk its options.
 
+   With chats side by side, home is the active column's composer or card.
+
    Typing with focus anywhere else lands in the composer. Tab does not walk
    every control: it steps between a few regions (composer → card → session
    list), and inside a dialog it stays in the dialog. Touch devices are left
@@ -18,8 +20,13 @@ const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled):not([type
 
 const shown = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.getClientRects().length > 0;
 const overlay = () => [...document.querySelectorAll<HTMLElement>(OVERLAYS)].filter(shown).pop() ?? null;
-const composer = () => { const el = document.querySelector<HTMLTextAreaElement>('.composer textarea'); return shown(el) ? el : null; };
-const card = () => [...document.querySelectorAll<HTMLElement>('.detail .blocked-card')].find(shown) ?? null;
+// With chats side by side (Columns) "the" composer and "the" card are the
+// active column's: a card that comes up in a neighbour never takes the keys.
+const activeCol = () => document.querySelector<HTMLElement>('.col.active');
+const composerIn = (root: ParentNode) => [...root.querySelectorAll<HTMLTextAreaElement>('.composer textarea')].find(shown) ?? null;
+const cardIn = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('.blocked-card')].find(shown) ?? null;
+const composer = () => composerIn(activeCol() ?? document);
+const card = () => cardIn(activeCol() ?? document.querySelector('.detail') ?? document.createDocumentFragment());
 const editable = (el: Element | null) =>
   el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 
@@ -63,11 +70,15 @@ function ringStops(): HTMLElement[] {
   const list = [...document.querySelectorAll<HTMLElement>('.sidebar .session')].filter(shown);
   const row = list.find((b) => b.classList.contains('active')) ?? list[0];
   const deckRow = [...document.querySelectorAll<HTMLElement>('.deck .arow-body')].find(shown);
-  return [composer(), card(), row, deckRow].filter((e): e is HTMLElement => !!e);
+  // every chat on screen, left to right: Tab walks composer → card per
+  // column, then the list. Focus landing in a column makes it the active one.
+  const cols = [...document.querySelectorAll<HTMLElement>('.col')].filter(shown);
+  const chats = cols.length ? cols.flatMap((c) => [composerIn(c), cardIn(c)]) : [composer(), card()];
+  return [...chats, row, deckRow].filter((e): e is HTMLElement => !!e);
 }
 
 const regionOf = (el: Element | null, stops: HTMLElement[]) =>
-  stops.findIndex((s) => s === el || s.contains(el) || (el?.closest('.sidebar') && s.closest('.sidebar')) || (el?.closest('.deck') && s.closest('.deck')) || (el?.closest('.composer') && s.closest('.composer')));
+  stops.findIndex((s) => s === el || s.contains(el) || (el?.closest('.sidebar') && s.closest('.sidebar')) || (el?.closest('.deck') && s.closest('.deck')) || (!!el?.closest('.composer') && el.closest('.composer') === s.closest('.composer')));
 
 function onTab(e: KeyboardEvent) {
   const active = document.activeElement as HTMLElement | null;

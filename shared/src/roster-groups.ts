@@ -1,4 +1,4 @@
-import type { Agent, AgentStatus, HostState, Tab, Workspace } from './types';
+import type { Agent, AgentStatus, HostState, Tab, TabPane, Workspace } from './types';
 
 /** Where a quick-spawned session should land (mirrors spawn.SpawnTarget). */
 export interface SpawnTarget {
@@ -102,6 +102,85 @@ export function workspaceTabs(agents: Agent[], tabs: Tab[], workspaceId: string,
     .filter(({ a }) => a.workspaceId === workspaceId && (a.host ?? '') === (host ?? ''))
     .sort((x, y) => (number.get(x.a.tabId) ?? 999) - (number.get(y.a.tabId) ?? 999) || x.i - y.i)
     .map(({ a }) => a);
+}
+
+/** A tab's agents as herdr has them split: rows and stacks, nested. `size`
+ *  is the node's extent along its parent's axis, in terminal cells: the
+ *  clients' default proportions. */
+export type PaneTree =
+  | { paneId: string; size: number }
+  | { dir: 'row' | 'col'; kids: PaneTree[]; size: number };
+
+/**
+ * Rebuild the split tree from the agents' rects. herdr's layout is a tree of
+ * left/right and top/bottom splits, so the rects always slice cleanly: cut
+ * wherever nothing straddles the line, along one axis, then the other inside
+ * each piece. (A plain shell among them leaves a hole, which changes
+ * nothing: only agents are on the roster.) Null when fewer than two agents
+ * share the tab, or the rects don't slice (a zoomed pane overlapping the rest).
+ */
+export function tabTree(tab: Tab | undefined, agents: Agent[]): PaneTree | null {
+  if (!tab?.panes || tab.panes.length < 2) return null;
+  const on = new Set(agents.filter((a) => a.tabId === tab.tabId).map((a) => a.paneId));
+  const panes = tab.panes.filter((p) => on.has(p.paneId));
+  if (panes.length < 2) return null;
+  return slice(panes, 'x', 0);
+}
+
+function slice(ps: TabPane[], axis: 'x' | 'y', size: number, flipped = false): PaneTree | null {
+  if (ps.length === 1) return { paneId: ps[0].paneId, size };
+  const at = (p: TabPane) => (axis === 'x' ? p.x : p.y);
+  const len = (p: TabPane) => (axis === 'x' ? p.w : p.h);
+  const other = axis === 'x' ? 'y' : 'x';
+  const parts: { ps: TabPane[]; from: number; to: number }[] = [];
+  for (const p of [...ps].sort((a, b) => at(a) - at(b))) {
+    const last = parts[parts.length - 1];
+    if (last && at(p) < last.to) {
+      last.ps.push(p);
+      last.to = Math.max(last.to, at(p) + len(p));
+    } else parts.push({ ps: [p], from: at(p), to: at(p) + len(p) });
+  }
+  if (parts.length === 1) return flipped ? null : slice(ps, other, size, true);
+  const kids: PaneTree[] = [];
+  for (const part of parts) {
+    const kid = slice(part.ps, other, part.to - part.from);
+    if (!kid) return null;
+    kids.push(kid);
+  }
+  return { dir: axis === 'x' ? 'row' : 'col', kids, size };
+}
+
+/** The tree's panes in reading order: left to right, top to bottom within a stack. */
+export function treePanes(tree: PaneTree): string[] {
+  return 'paneId' in tree ? [tree.paneId] : tree.kids.flatMap(treePanes);
+}
+
+/** A herdr tab on the strip: its agents, and whether herdr has them split. */
+export interface TabGroup {
+  tabId: string;
+  tab?: Tab;
+  /** in reading order when `split`, else herdr's pane order */
+  agents: Agent[];
+  split: boolean;
+}
+
+/** `workspaceTabs`, kept per tab: one entry per herdr tab, in tab order. */
+export function tabGroups(agents: Agent[], tabs: Tab[], workspaceId: string, host?: string | null): TabGroup[] {
+  const mine = tabs.filter((t) => (t.host ?? '') === (host ?? ''));
+  const out: TabGroup[] = [];
+  for (const a of workspaceTabs(agents, tabs, workspaceId, host)) {
+    const last = out[out.length - 1];
+    if (last?.tabId === a.tabId) last.agents.push(a);
+    else out.push({ tabId: a.tabId, tab: mine.find((t) => t.tabId === a.tabId), agents: [a], split: false });
+  }
+  for (const g of out) {
+    const tree = tabTree(g.tab, g.agents);
+    if (!tree) continue;
+    const byId = new Map(g.agents.map((a) => [a.paneId, a]));
+    g.agents = treePanes(tree).map((id) => byId.get(id)!);
+    g.split = true;
+  }
+  return out;
 }
 
 /** Most common value among the agents; spawn targets follow the majority. */

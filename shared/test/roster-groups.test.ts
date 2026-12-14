@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildGroups, byAttention, byGroupRank, chipName, cleanAgentName, dominant, isGenericTitle, workspaceTabs } from '../src/roster-groups';
+import { buildGroups, byAttention, byGroupRank, chipName, cleanAgentName, dominant, isGenericTitle, tabGroups, tabTree, treePanes, workspaceTabs } from '../src/roster-groups';
+import type { Tab } from '../src/types';
 import type { Agent } from '../src/types';
 
 const agent = (partial: Partial<Agent> & { paneId: string }): Agent => ({
@@ -202,5 +203,92 @@ describe('workspaceTabs', () => {
   it('unknown tabs sort last', () => {
     const agents = [agent({ paneId: 'p9', tabId: 'gone' }), agent({ paneId: 'p1', tabId: 't1' })];
     expect(workspaceTabs(agents, tabs, 'ws1').map((a) => a.paneId)).toEqual(['p1', 'p9']);
+  });
+});
+
+describe('tabTree / tabGroups', () => {
+  const tab = (partial: Partial<Tab> & { tabId: string }): Tab => ({
+    workspaceId: 'ws1',
+    number: 1,
+    label: '1',
+    focused: false,
+    paneCount: 1,
+    status: 'idle',
+    ...partial,
+  });
+  const rect = (paneId: string, x: number, y = 0, w = 77, h = 52) => ({ paneId, x, y, w, h });
+  const a = agent({ paneId: 'p1', tabId: 't6' });
+  const b = agent({ paneId: 'p2', tabId: 't6', agent: 'pi' });
+  const c = agent({ paneId: 'p3', tabId: 't6' });
+  const d = agent({ paneId: 'p4', tabId: 't6' });
+
+  it('side by side: a row, left to right, whatever order the roster has them in', () => {
+    const t = tab({ tabId: 't6', panes: [rect('p2', 0), rect('p1', 77)] });
+    expect(tabTree(t, [a, b])).toEqual({
+      dir: 'row',
+      size: 0,
+      kids: [{ paneId: 'p2', size: 77 }, { paneId: 'p1', size: 77 }],
+    });
+  });
+
+  it('a gap between them (a plain shell in the middle) is still a row', () => {
+    const t = tab({ tabId: 't6', panes: [rect('p1', 0, 0, 50), rect('p2', 100, 0, 54)] });
+    expect(treePanes(tabTree(t, [a, b])!)).toEqual(['p1', 'p2']);
+  });
+
+  it('top and bottom: a stack', () => {
+    const t = tab({ tabId: 't6', panes: [rect('p2', 0, 26, 154, 26), rect('p1', 0, 0, 154, 26)] });
+    expect(tabTree(t, [a, b])).toEqual({
+      dir: 'col',
+      size: 0,
+      kids: [{ paneId: 'p1', size: 26 }, { paneId: 'p2', size: 26 }],
+    });
+  });
+
+  it('one column split again: a row holding a stack', () => {
+    // p1 | p2 over p3
+    const t = tab({ tabId: 't6', panes: [rect('p1', 0), rect('p2', 77, 0, 77, 26), rect('p3', 77, 26, 77, 26)] });
+    expect(tabTree(t, [a, b, c])).toEqual({
+      dir: 'row',
+      size: 0,
+      kids: [
+        { paneId: 'p1', size: 77 },
+        { dir: 'col', size: 77, kids: [{ paneId: 'p2', size: 26 }, { paneId: 'p3', size: 26 }] },
+      ],
+    });
+  });
+
+  it('a grid nests as deep as herdr split it', () => {
+    // top: p1 | p2, bottom: p3 | p4, with the bottom cut somewhere else
+    const t = tab({ tabId: 't6', panes: [rect('p1', 0, 0, 77, 26), rect('p2', 77, 0, 77, 26), rect('p3', 0, 26, 50, 26), rect('p4', 50, 26, 104, 26)] });
+    const tree = tabTree(t, [a, b, c, d])!;
+    expect('dir' in tree && tree.dir).toBe('col');
+    expect(treePanes(tree)).toEqual(['p1', 'p2', 'p3', 'p4']);
+  });
+
+  it('rects that overlap (a zoomed pane over the rest) do not slice', () => {
+    const t = tab({ tabId: 't6', panes: [rect('p1', 0, 0, 154, 52), rect('p2', 77, 0, 77, 52)] });
+    expect(tabTree(t, [a, b])).toBeNull();
+  });
+
+  it('no layout, one pane, or a pane that left the roster: nothing to lay out', () => {
+    expect(tabTree(tab({ tabId: 't6' }), [a, b])).toBeNull();
+    expect(tabTree(undefined, [a, b])).toBeNull();
+    expect(tabTree(tab({ tabId: 't6', panes: [rect('p1', 0), rect('p2', 77)] }), [a])).toBeNull();
+  });
+
+  it('tabGroups keeps herdr tabs together, in tab order', () => {
+    const solo = agent({ paneId: 'p0', tabId: 't4' });
+    const tabs = [
+      tab({ tabId: 't6', number: 6, panes: [rect('p2', 0), rect('p1', 77)] }),
+      tab({ tabId: 't4', number: 4 }),
+    ];
+    const groups = tabGroups([a, b, solo], tabs, 'ws1');
+    expect(groups.map((g) => [g.tabId, g.split, g.agents.map((x) => x.paneId)])).toEqual([
+      ['t4', false, ['p0']],
+      ['t6', true, ['p2', 'p1']],
+    ]);
+    // flat, it is still every chat in the space
+    expect(groups.flatMap((g) => g.agents)).toHaveLength(workspaceTabs([a, b, solo], tabs, 'ws1').length);
   });
 });

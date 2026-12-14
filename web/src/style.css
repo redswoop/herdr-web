@@ -76,6 +76,30 @@ button:disabled { cursor: default; }
 /* inside a split pane the handle is the divider and the pane sets the width */
 .split-cell > .sidebar { width: auto; border-right: 0; }
 .detail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* the chats on screen (Columns): one, or a herdr tab's agents as herdr has
+   them split. Flat children placed by percentages, so the tree can change
+   shape without a chat remounting */
+.cols { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.col { position: absolute; display: flex; min-width: 0; min-height: 0; }
+/* behind the active chat's file viewer: out of sight, still mounted */
+.col[hidden] { display: none; }
+/* dividers ride over the seam between two chats */
+.col-handle { position: absolute; z-index: 2; touch-action: none; }
+.col-handle.v { width: 7px; margin-left: -3.5px; cursor: col-resize; }
+.col-handle.h { height: 7px; margin-top: -3.5px; cursor: row-resize; }
+.col-handle::after {
+  content: ''; position: absolute; background: var(--hairline);
+  transition: background 0.12s, width 0.12s, height 0.12s, margin 0.12s;
+}
+.col-handle.v::after { top: 0; bottom: 0; left: 50%; width: 1px; margin-left: -0.5px; }
+.col-handle.h::after { left: 0; right: 0; top: 50%; height: 1px; margin-top: -0.5px; }
+.col-handle:hover::after, .col-handle:active::after { background: var(--accent); }
+.col-handle.v:hover::after, .col-handle.v:active::after { width: 3px; margin-left: -1.5px; }
+.col-handle.h:hover::after, .col-handle.h:active::after { height: 3px; margin-top: -1.5px; }
+/* which one the keyboard is talking to: a lit edge on its header, and the
+   neighbours' composers step back */
+.cols.multi > .col.active .view > .bar { box-shadow: inset 0 2px 0 var(--accent); }
+.cols.multi > .col:not(.active) .composer { opacity: 0.7; }
 
 /* collapsed-sidebar rail (desktop only) */
 .rail {
@@ -1649,6 +1673,23 @@ video.lb-media { cursor: auto; background: #000; }
 .pill .status-dot { width: 5px; height: 5px; }
 /* loud enough to catch from another tab */
 .pill.blocked:not(.current) { color: var(--blocked); border-color: color-mix(in srgb, var(--blocked) 45%, transparent); }
+/* agents sharing a herdr tab side by side: one joined group, one number */
+.pill-group {
+  display: inline-flex; align-items: center; flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+}
+.pill-group > .pill { border-color: transparent; }
+.pill-group.beside { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--surface-2); }
+.pill-group.beside > .pill.current { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pill.beside { color: var(--text); }
+.pill.beside .pill-x { opacity: 0.6; }
+.pill-split {
+  flex: none; padding: 0 7px 0 3px; border: 0; background: transparent;
+  color: var(--sub); opacity: 0.6; font-size: calc(12px * var(--fs)); line-height: 1;
+}
+.pill-split:hover, .pill-split:focus-visible { opacity: 1; color: var(--text); }
+.pill-split.on { color: var(--accent); }
 .strip-new { font-size: calc(14px * var(--fs)); padding: 0 7px; flex: none; opacity: 0.7; }
 .strip-new:hover { opacity: 1; }
 

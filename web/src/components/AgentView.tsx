@@ -44,6 +44,7 @@ export function AgentView({
   signals,
   roster,
   act,
+  solo = true,
 }: {
   /** the route's pane id — the stable identity. `agent` is roster metadata
    *  that momentarily vanishes when herdr blips (herdrDown returns an empty
@@ -57,6 +58,8 @@ export function AgentView({
   roster?: Roster;
   act?: (key: string, action: string) => Promise<unknown>;
   onBack: () => void;
+  /** false = one of several chats side by side (Columns): no tracker rail */
+  solo?: boolean;
 }) {
   const status = agent?.status;
   const { items, error, loaded, send, interrupt, cooldown, working, restoredDraft, inject } =
@@ -640,7 +643,7 @@ export function AgentView({
       </Split>
     );
   }
-  const track = wide ? trackFor(signals, paneId, agent?.cwd) : null;
+  const track = wide && solo ? trackFor(signals, paneId, agent?.cwd) : null;
   return (
     <div className="view-split">
       {main}

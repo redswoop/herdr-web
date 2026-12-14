@@ -62,6 +62,18 @@ export interface Tab {
   focused: boolean;
   paneCount: number;
   status: AgentStatus;
+  /** where the tab's agents sit in the TUI, sorted left to right; only sent
+   *  when two or more agents share the tab (see tabTree) */
+  panes?: TabPane[];
+}
+
+/** One agent pane's rect inside its tab, in terminal cells. */
+export interface TabPane {
+  paneId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface AgentKind {

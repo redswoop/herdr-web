@@ -13,7 +13,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-sock-'));
 const SOCK = path.join(dir, 'h.sock');
 process.env.HERDR_SOCK = SOCK;
-const { rpc, subscribe, HerdrError, isPromptable, agentProcess } = await import('../lib/herdr.js');
+const { rpc, subscribe, HerdrError, isPromptable, agentProcess, tabPanes } = await import('../lib/herdr.js');
 
 // One scripted behavior per connection, consumed FIFO.
 const behaviors = [];
@@ -131,4 +131,23 @@ test('agentProcess finds claude on mac, where name is the version and MCP server
   assert.equal(agentProcess({ foreground_process_group_id: 7, foreground_processes: [{ pid: 5, name: 'x' }, { pid: 7, name: 'y' }] }, 'claude').pid, 7);
   assert.equal(agentProcess({ foreground_processes: [{ pid: 5, name: 'x' }] }, 'claude').pid, 5);
   assert.equal(agentProcess({}, 'claude'), null);
+});
+
+test('tabPanes: agent panes of a tab, left to right, only when two or more share it', () => {
+  // `herdr pane layout` for a claude | pi tab, as session.snapshot carries it
+  const layout = {
+    tab_id: 'w2Y:t6',
+    panes: [
+      { pane_id: 'w2Y:pA', rect: { x: 77, y: 0, width: 77, height: 52 } },
+      { pane_id: 'w2Y:p7', rect: { x: 0, y: 0, width: 77, height: 52 } },
+    ],
+  };
+  assert.deepEqual(tabPanes(layout, () => true), [
+    { paneId: 'w2Y:p7', x: 0, y: 0, w: 77, h: 52 },
+    { paneId: 'w2Y:pA', x: 77, y: 0, w: 77, h: 52 },
+  ]);
+  // an agent beside a plain shell has nothing to sit beside
+  assert.equal(tabPanes(layout, (id) => id === 'w2Y:p7'), null);
+  assert.equal(tabPanes({ panes: [layout.panes[0]] }, () => true), null);
+  assert.equal(tabPanes(undefined, () => true), null);
 });

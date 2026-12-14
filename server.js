@@ -6,7 +6,7 @@ import fs, { constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rpc, subscribe, isPromptable, agentProcess } from './lib/herdr.js';
+import { rpc, subscribe, isPromptable, agentProcess, tabPanes } from './lib/herdr.js';
 import { adapterFor, lastTurnAt, readEvents, readEventsCached, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
 import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
 import { liteEvents, trimEvents, windowEvents } from './lib/transcript-window.js';
@@ -265,6 +265,8 @@ async function doRefreshRoster() {
           }
         : null,
     }));
+    const onRoster = new Set(agents.map((a) => a.paneId));
+    const layoutOf = new Map((snap.layouts ?? []).map((l) => [l.tab_id, l]));
     const tabs = (snap.tabs ?? []).filter((t) => !shownWs || shownWs.has(t.workspace_id)).map((t) => ({
       tabId: t.tab_id,
       workspaceId: t.workspace_id,
@@ -273,6 +275,8 @@ async function doRefreshRoster() {
       focused: !!t.focused,
       paneCount: t.pane_count,
       status: t.agent_status,
+      // where its agents sit in the TUI, when two or more share the tab
+      panes: tabPanes(layoutOf.get(t.tab_id), (id) => onRoster.has(id)) ?? undefined,
     }));
     // status-transition detection for push. Compared against the last GOOD
     // refresh, not the last roster: a herdr blip empties the roster, and a
@@ -344,6 +348,18 @@ function watchHerdr() {
   );
 }
 watchHerdr();
+
+// Splits, resizes and pane moves redraw side-by-side tabs. Its own stream,
+// retried slowly: a herdr too old to know these event types refuses the whole
+// subscription, and that must not take the roster's stream down with it.
+function watchLayout() {
+  subscribe(
+    [{ type: 'layout.updated' }, { type: 'pane.moved' }],
+    () => scheduleRefresh(),
+    (err) => setTimeout(watchLayout, err ? 60_000 : 2000),
+  );
+}
+watchLayout();
 setInterval(refreshRoster, 5000); // belt & suspenders under the event stream
 refreshRoster();
 
