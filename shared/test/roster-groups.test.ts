@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildGroups, byAttention, byGroupRank, chipName, cleanAgentName, dominant, isGenericTitle, tabGroups, tabTree, treePanes, workspaceTabs } from '../src/roster-groups';
+import { buildGroups, byAttention, byGroupRank, chipName, cleanAgentName, dominant, isGenericTitle, rosterPanes, tabGroups, tabTree, terminalAsPane, treePanes, workspaceTabs } from '../src/roster-groups';
 import type { Tab } from '../src/types';
 import type { Agent } from '../src/types';
 
@@ -290,5 +290,41 @@ describe('tabTree / tabGroups', () => {
     ]);
     // flat, it is still every chat in the space
     expect(groups.flatMap((g) => g.agents)).toHaveLength(workspaceTabs([a, b, solo], tabs, 'ws1').length);
+  });
+});
+
+describe('plain terminals among the panes', () => {
+  const term = { paneId: 'p9', workspaceId: 'ws1', tabId: 't1', label: null, title: 'zsh', cwd: '/home/a/src/thing', focused: false };
+
+  it('a terminal is dressed as a quiet pane the strip and the layout can carry', () => {
+    const p = terminalAsPane(term);
+    expect(p).toMatchObject({ paneId: 'p9', shell: true, status: 'idle', hasTranscript: false, tabId: 't1' });
+  });
+
+  it('rosterPanes: agents first, then the terminals; an old server (no list) changes nothing', () => {
+    const a = agent({ paneId: 'p1' });
+    const agents = [a];
+    expect(rosterPanes({ agents })).toBe(agents);
+    expect(rosterPanes({ agents, terminals: [] })).toBe(agents);
+    expect(rosterPanes({ agents, terminals: [term] }).map((p) => p.paneId)).toEqual(['p1', 'p9']);
+    // a pane that became an agent between two polls is the agent, once
+    expect(rosterPanes({ agents, terminals: [{ ...term, paneId: 'p1' }] })).toEqual([a]);
+  });
+
+  it('a terminal is named by its label, else its program title, else its folder', () => {
+    expect(chipName(terminalAsPane({ ...term, label: 'logs' }))).toBe('logs');
+    expect(chipName(terminalAsPane(term))).toBe('zsh');
+    expect(chipName(terminalAsPane({ ...term, title: '' }))).toBe('thing');
+    expect(chipName(terminalAsPane({ ...term, title: '', cwd: null }))).toBe('terminal');
+  });
+
+  it('a terminal beside an agent splits the tab like any pane', () => {
+    const a = agent({ paneId: 'p1' });
+    const tab: Tab = {
+      tabId: 't1', workspaceId: 'ws1', label: '1', number: 1, focused: true, paneCount: 2, status: 'idle',
+      panes: [{ paneId: 'p1', x: 0, y: 0, w: 80, h: 40 }, { paneId: 'p9', x: 80, y: 0, w: 80, h: 40 }],
+    };
+    expect(tabTree(tab, [a])).toBeNull();
+    expect(treePanes(tabTree(tab, rosterPanes({ agents: [a], terminals: [term] }))!)).toEqual(['p1', 'p9']);
   });
 });

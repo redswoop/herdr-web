@@ -7,6 +7,7 @@ import {
   chipName,
   clearPaneMemory,
   closeAgent,
+  closePane,
   closeWorkspace,
   describeError,
   errorOf,
@@ -36,6 +37,8 @@ export function renameAgentTo(a: Agent, text: string): Promise<boolean> {
 
 export function agentMenuItems(a: Agent, opts: { onClosed?: () => void } = {}): MenuItem[] {
   const name = chipName(a);
+  // a plain terminal has no agent to rename: herdr titles it after its program
+  if (a.shell) return [{ label: 'Close terminal', danger: true, run: () => confirmCloseAgent(a, opts.onClosed) }];
   return [
     {
       label: 'Rename…',
@@ -55,6 +58,11 @@ export function agentMenuItems(a: Agent, opts: { onClosed?: () => void } = {}): 
 /** The one close flow: confirm, end the pane, then let the caller move on.
  *  Shared by the context menu and the tab strip's × so they can't drift. */
 export async function confirmCloseAgent(a: Agent, onClosed?: () => void) {
+  if (a.shell) {
+    if (!confirm(`Close the terminal ${chipName(a)}?\n\nWhatever is running in it ends.`)) return;
+    if (await run(closePane(a.paneId))) onClosed?.();
+    return;
+  }
   if (!confirm(`Close ${chipName(a)}?\n\nEnds the agent and its pane. The session file stays on disk for /resume.`)) return;
   if (await run(closeAgent(a.paneId))) {
     clearPaneMemory(a.paneId); // herdr reuses pane ids; a new pane must not inherit this transcript

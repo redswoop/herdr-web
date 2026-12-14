@@ -101,6 +101,59 @@ button:disabled { cursor: default; }
 .cols.multi > .col.active .view > .bar { box-shadow: inset 0 2px 0 var(--accent); }
 .cols.multi > .col:not(.active) .composer { opacity: 0.7; }
 
+/* ---- a pane as its terminal (TermScreen) and the pane tools on every header ---- */
+.pane-tools { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+/* phone: no terminals yet (a soft keyboard is not a terminal keyboard, and a
+   split made there has no tab strip to be found again on) */
+@media (max-width: 720px) { .pane-tools { display: none; } }
+.pane-tools > .ghost, .view-seg > button {
+  box-sizing: border-box; height: var(--ctl);
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+}
+.pane-tool { min-width: var(--ctl); padding: 0 6px; color: var(--sub); border-radius: var(--r-sm); font-size: calc(17px * var(--fs)); }
+.pane-tool:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
+.pane-tool:disabled { opacity: 0.4; cursor: default; }
+/* HTML | TUI: the lit half is the face on screen */
+.view-seg {
+  display: inline-flex; margin-right: 4px;
+  border: 1px solid var(--hairline); border-radius: var(--r-sm); overflow: hidden;
+}
+.view-seg > button {
+  padding: 0 9px; color: var(--sub);
+  font: 600 calc(10.5px * var(--fs)) var(--mono); letter-spacing: 0.08em;
+}
+.view-seg > button:hover { color: var(--text); }
+.view-seg > button.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+.term-view { background: var(--bg); }
+.term-cwd {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: calc(11.5px * var(--fs)) var(--mono); color: var(--sub);
+}
+.term-screen { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; background: var(--bg); }
+/* xterm sizes itself to whole cells inside this box; the padding is the gutter */
+.term-box { flex: 1; min-width: 0; min-height: 0; margin: 6px 4px 4px 10px; overflow: hidden; }
+.term-box .xterm { height: 100%; }
+.term-box .xterm-viewport { background: transparent !important; }
+.term-screen:not(.open) .term-box { opacity: 0.45; }
+.term-note {
+  position: absolute; right: 12px; bottom: 10px; z-index: 3;
+  display: flex; align-items: center; gap: 10px;
+  padding: 5px 10px; border: 1px solid var(--hairline); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  font: calc(11.5px * var(--fs-ui)) var(--mono); color: var(--sub);
+}
+/* a question (someone else has the terminal): middle of the pane, not a corner */
+.term-note.ask {
+  right: auto; bottom: auto; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  flex-direction: column; padding: 16px 20px; color: var(--text);
+  max-width: min(90%, 420px); text-align: center;
+}
+.term-note .chip { cursor: pointer; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); padding: 4px 12px; }
+/* a terminal's pill on the strip: a prompt where an agent has its status dot */
+.pill-shell { font: 600 calc(9.5px * var(--fs)) var(--mono); color: var(--sub); letter-spacing: -0.05em; }
+.pill.current .pill-shell { color: var(--accent); }
+
+
 /* collapsed-sidebar rail (desktop only) */
 .rail {
   display: none;

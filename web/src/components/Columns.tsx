@@ -16,9 +16,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { tabTree, treePanes, type Agent, type PaneTree, type Roster } from '@herdr/shared';
 import type { SignalSnapshot } from '../types';
 import { focusHome } from '../focus';
-import { AgentView } from './AgentView';
+import { PaneView } from './PaneView';
 
-/** a chat smaller than this is not worth having: show one chat instead */
+/** a pane smaller than this is not worth having: show one pane instead */
 export const MIN_W = 380;
 export const MIN_H = 280;
 
@@ -103,10 +103,13 @@ export function Columns({
   onActivate,
   onShown,
   onBack,
+  onOpened,
+  onGone,
 }: {
-  /** the route's pane: the active chat */
+  /** the route's pane: the active one */
   pane: string;
   agent: Agent | undefined;
+  /** `agents` here is every pane the web can show: agents and plain terminals (rosterPanes) */
   roster: Roster;
   file: string | null;
   signals?: SignalSnapshot;
@@ -118,6 +121,10 @@ export function Columns({
   /** which panes are on screen together ([] when it is one chat) */
   onShown: (paneIds: string[]) => void;
   onBack: () => void;
+  /** a pane split off one of these: show it once the roster has it */
+  onOpened: (paneId: string) => void;
+  /** a plain terminal ended or was closed */
+  onGone: (paneId: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -227,15 +234,18 @@ export function Columns({
             onPointerDownCapture={activate}
             onFocusCapture={activate}
           >
-            <AgentView
+            <PaneView
               paneId={id}
-              agent={active ? agent : roster.agents.find((a) => a.paneId === id)}
+              pane={active ? agent : roster.agents.find((a) => a.paneId === id)}
+              active={active}
               file={active ? file : null}
               solo={!multi}
               signals={signals}
               roster={roster}
               act={act}
               onBack={onBack}
+              onOpened={onOpened}
+              onGone={onGone}
             />
           </div>
         );

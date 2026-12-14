@@ -29,6 +29,7 @@ export async function mockLog() {
     uploads: unknown[];
     push: unknown[];
     manage: Record<string, unknown>[];
+    term: { paneId: string; op: string; text?: string; takeover?: boolean; cols?: number; rows?: number; n?: number }[];
     refreshes: number;
   }>;
 }

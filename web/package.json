@@ -11,6 +11,9 @@
   "dependencies": {
     "@herdr/shared": "*",
     "@redswoop/cyberdos": "github:redswoop/cyberdos#39ee75feb60067b4cef67df334a062b73defd446",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-resizable-panels": "^4.12.2"

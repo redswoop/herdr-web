@@ -25,6 +25,9 @@ export interface Agent {
   stateLabels: Record<string, string>;
   revision: number;
   hasTranscript: boolean;
+  /** the server can read this kind's session, so the pane has a chat face;
+   *  false = terminal only. Absent from servers that predate terminals. */
+  chat?: boolean;
   sessionId: string | null;
   /** a parked claude: the session the pane was parked from (still its own — not resumable elsewhere) */
   continuedFrom?: string | null;
@@ -34,6 +37,27 @@ export interface Agent {
   firstPrompt?: string | null;
   /** epoch ms: newest of transcript mtime / an observed status flip */
   lastActiveAt?: number | null;
+  /** not an agent at all: a plain terminal pane dressed as one (terminalAsPane),
+   *  so the web's tab strip and split layout can carry it. Never sent by the
+   *  server and never in `roster.agents`. */
+  shell?: true;
+}
+
+/** A herdr pane with no agent in it: a shell, an editor, anything herdr has
+ *  not recognised. The web draws it as a live terminal; when an agent starts
+ *  in it the pane moves to `agents` under the same id. */
+export interface Terminal {
+  paneId: string;
+  workspaceId: string;
+  tabId: string;
+  host?: string;
+  /** user-assigned pane label in herdr */
+  label: string | null;
+  /** what the program in it set as the terminal title */
+  title: string;
+  /** the foreground program's directory */
+  cwd: string | null;
+  focused: boolean;
 }
 
 export interface Workspace {
@@ -62,12 +86,12 @@ export interface Tab {
   focused: boolean;
   paneCount: number;
   status: AgentStatus;
-  /** where the tab's agents sit in the TUI, sorted left to right; only sent
-   *  when two or more agents share the tab (see tabTree) */
+  /** where the tab's panes (agents and terminals) sit in the TUI, sorted left
+   *  to right; only sent when two or more share the tab (see tabTree) */
   panes?: TabPane[];
 }
 
-/** One agent pane's rect inside its tab, in terminal cells. */
+/** One pane's rect inside its tab, in terminal cells. */
 export interface TabPane {
   paneId: string;
   x: number;
@@ -165,6 +189,8 @@ export interface WorktreeEntry {
 
 export interface Roster {
   agents: Agent[];
+  /** plain terminal panes (web only; absent from older servers and the demo jail) */
+  terminals?: Terminal[];
   workspaces?: Workspace[];
   tabs?: Tab[];
   herdrDown?: boolean;

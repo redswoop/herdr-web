@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { rosterPanes } from '@herdr/shared';
 import { Columns } from './components/Columns';
 import { NewChatDialog } from './components/NewChatDialog';
 import { Overview } from './components/Overview';
@@ -83,7 +84,41 @@ export default function App() {
     document.title = blocked ? `(${blocked}) herdr` : 'herdr';
   }, [roster]);
 
-  const agent = pane ? roster.agents.find((a) => a.paneId === pane) : undefined;
+  // every pane the web can open: the agents, and the plain terminals beside
+  // them (dressed as agents so the strip and the split layout carry them).
+  // The session list, the overview and the badges stay agents only.
+  const panes = useMemo(() => rosterPanes(roster), [roster]);
+  const paneRoster = useMemo(() => (panes === roster.agents ? roster : { ...roster, agents: panes }), [roster, panes]);
+  const agent = pane ? panes.find((a) => a.paneId === pane) : undefined;
+
+  // a pane just split off in the browser: go to it once the roster has it, so
+  // its neighbours are laid out around it instead of blinking away (or at
+  // once, if herdr is slow to say so)
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    if (panes.some((p) => p.paneId === opening)) {
+      setOpening(null);
+      activate(opening);
+      return;
+    }
+    const t = setTimeout(() => {
+      setOpening(null);
+      activate(opening);
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [opening, panes, activate]);
+  // a plain terminal ended: its tab-mate takes over, else the overview
+  const paneGone = useCallback(
+    (gone: string) => {
+      if (routeFromHash().pane !== gone) return;
+      const was = panes.find((p) => p.paneId === gone);
+      const mate = was && panes.find((p) => p.paneId !== gone && p.tabId === was.tabId && (p.host ?? '') === (was.host ?? ''));
+      if (mate) activate(mate.paneId);
+      else goHome();
+    },
+    [panes, activate, goHome],
+  );
   const blockedCount = roster.agents.filter((a) => a.status === 'blocked').length;
   const wide = useMediaQuery(WIDE);
   const signals = useSignals(!authNeeded);
@@ -99,7 +134,7 @@ export default function App() {
   const openNewChat = (target?: SpawnTarget) =>
     setNewChat({
       open: true,
-      target: target ?? (agent ? { workspaceId: agent.workspaceId, cwd: agent.cwd ?? undefined } : undefined),
+      target: target ?? (agent ? { workspaceId: agent.workspaceId, cwd: agent.cwd ?? undefined, host: agent.host || undefined } : undefined),
     });
 
   const sidebar = (
@@ -141,7 +176,7 @@ export default function App() {
       {/* wide only: herdr's tab bar for this space — pills in its tab order */}
       {pane && agent && wide && (
         <TabStrip
-          roster={roster}
+          roster={paneRoster}
           agent={agent}
           beside={beside}
           sideBySide={sideBySide}
@@ -154,7 +189,7 @@ export default function App() {
         <Columns
           pane={pane}
           agent={agent}
-          roster={roster}
+          roster={paneRoster}
           file={route.file}
           signals={signals.snap}
           act={signals.act}
@@ -162,6 +197,8 @@ export default function App() {
           onActivate={activate}
           onShown={setBeside}
           onBack={goHome}
+          onOpened={setOpening}
+          onGone={paneGone}
         />
       ) : (
         overview()

@@ -1,4 +1,4 @@
-import type { Agent, AgentStatus, HostState, Tab, TabPane, Workspace } from './types';
+import type { Agent, AgentStatus, HostState, Tab, TabPane, Terminal, Workspace } from './types';
 
 /** Where a quick-spawned session should land (mirrors spawn.SpawnTarget). */
 export interface SpawnTarget {
@@ -102,6 +102,37 @@ export function workspaceTabs(agents: Agent[], tabs: Tab[], workspaceId: string,
     .filter(({ a }) => a.workspaceId === workspaceId && (a.host ?? '') === (host ?? ''))
     .sort((x, y) => (number.get(x.a.tabId) ?? 999) - (number.get(y.a.tabId) ?? 999) || x.i - y.i)
     .map(({ a }) => a);
+}
+
+/** A plain terminal pane in an agent's clothes, for the places that walk
+ *  panes rather than agents (the tab strip, the split layout). */
+export const terminalAsPane = (t: Terminal): Agent => ({
+  paneId: t.paneId,
+  workspaceId: t.workspaceId,
+  tabId: t.tabId,
+  host: t.host,
+  agent: 'shell',
+  displayAgent: 'terminal',
+  label: t.label,
+  title: t.title,
+  status: 'idle',
+  cwd: t.cwd,
+  repoRoot: null,
+  focused: t.focused,
+  launchPending: false,
+  stateLabels: {},
+  revision: 0,
+  hasTranscript: false,
+  sessionId: null,
+  shell: true,
+});
+
+/** Every pane the web can open: the agents, then the plain terminals. A pane
+ *  herdr has just recognised as an agent is listed once, as the agent. */
+export function rosterPanes(roster: { agents: Agent[]; terminals?: Terminal[] }): Agent[] {
+  if (!roster.terminals?.length) return roster.agents;
+  const agents = new Set(roster.agents.map((a) => a.paneId));
+  return [...roster.agents, ...roster.terminals.filter((t) => !agents.has(t.paneId)).map(terminalAsPane)];
 }
 
 /** A tab's agents as herdr has them split: rows and stacks, nested. `size`
@@ -220,6 +251,7 @@ export function isGenericTitle(title: string, a: Agent): boolean {
 /** What the chat is about: a human's label, else the agent's live title, else
  *  the session's own title, else its first prompt — auto-names last. */
 export function chipName(a: Agent): string {
+  if (a.shell) return a.label || a.title || (a.cwd ? basename(a.cwd) : '') || 'terminal';
   if (a.label && !isAutoLabel(a)) return a.label;
   if (a.title && !isGenericTitle(a.title, a)) return a.title;
   const fallback = a.sessionTitle?.trim() || a.firstPrompt?.trim().split('\n')[0];

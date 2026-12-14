@@ -66,9 +66,9 @@ export function TabStrip({
   const hover = (a: Agent) =>
     [
       chipName(a),
-      `${a.displayAgent ?? a.agent} · ${STATUS_WORD[a.status] ?? a.status}`,
+      a.shell ? 'terminal' : `${a.displayAgent ?? a.agent} · ${STATUS_WORD[a.status] ?? a.status}`,
       a.cwd ? shortPath(a.cwd) : null,
-      'right-click: rename / close · middle-click or ×: close',
+      a.shell ? 'right-click or ×: close' : 'right-click: rename / close · middle-click or ×: close',
     ]
       .filter(Boolean)
       .join('\n');
@@ -85,7 +85,7 @@ export function TabStrip({
         role="tab"
         tabIndex={0}
         aria-selected={current}
-        className={`pill ${a.status} ${current ? 'current' : ''} ${!current && beside.includes(a.paneId) ? 'beside' : ''}`}
+        className={`pill ${a.status} ${a.shell ? 'is-term' : ''} ${current ? 'current' : ''} ${!current && beside.includes(a.paneId) ? 'beside' : ''}`}
         title={hover(a)}
         onClick={() => !current && onSelect(a.paneId)}
         onKeyDown={(e) => {
@@ -95,12 +95,13 @@ export function TabStrip({
         onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(); } }}
         onContextMenu={tabMenu(a)}
         onDoubleClick={() => {
+          if (a.shell) return;
           const t = prompt('Rename — the tab and the agent both take the new name.', chipName(a));
           if (t != null) void renameAgentTo(a, t);
         }}
       >
         {n != null && <span className="pill-n">{n}</span>}
-        <span className={`status-dot ${a.status}`} />
+        {a.shell ? <span className="pill-shell" aria-hidden="true">❯_</span> : <span className={`status-dot ${a.status}`} />}
         <span className="pill-name">{short(chipName(a))}</span>
         <button
           className="pill-x"

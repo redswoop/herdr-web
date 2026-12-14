@@ -181,6 +181,24 @@ export function hostPath(path: string, host: string | null | undefined): string 
 export const renameAgent = (paneId: string, name: string) =>
   post(agentPath(paneId, 'rename'), { name });
 export const closeAgent = (paneId: string) => post(agentPath(paneId, 'close'), {});
+/** `/api/pane/<pane>/<action>`: panes as panes, agent in them or not. */
+const panePath = (paneId: string, action: string) => {
+  const { local, host } = splitHost(paneId);
+  return hostPath(`/api/pane/${encodeURIComponent(local)}/${action}`, host);
+};
+/** Split a plain terminal off a pane, beside it (`right`) or under it (`down`).
+ *  Answers `{paneId}`: the new pane's id on its own server (unqualified). */
+export const splitPane = (paneId: string, direction: 'right' | 'down') =>
+  post(panePath(paneId, 'split'), { direction });
+/** Close a plain terminal pane (an agent's pane closes through closeAgent). */
+export const closePane = (paneId: string) => post(panePath(paneId, 'close'), {});
+/** The pane's terminal stream, as an http(s) URL with the server's token on
+ *  it; the caller swaps the scheme for ws(s) and adds cols/rows. Relative on
+ *  the web's own origin. */
+export function termUrl(paneId: string): string {
+  const { local, host } = splitHost(paneId);
+  return apiUrl(hostPath(`/api/term/${encodeURIComponent(local)}`, host));
+}
 const workspacePath = (workspaceId: string, action: string) => {
   const { local, host } = splitHost(workspaceId);
   return hostPath(`/api/workspace/${encodeURIComponent(local)}/${action}`, host);

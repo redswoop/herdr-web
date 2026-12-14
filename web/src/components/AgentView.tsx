@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Guard } from './Guard';
 import {
   MODE_DESC,
@@ -45,6 +45,7 @@ export function AgentView({
   roster,
   act,
   solo = true,
+  tools,
 }: {
   /** the route's pane id — the stable identity. `agent` is roster metadata
    *  that momentarily vanishes when herdr blips (herdrDown returns an empty
@@ -60,6 +61,8 @@ export function AgentView({
   onBack: () => void;
   /** false = one of several chats side by side (Columns): no tracker rail */
   solo?: boolean;
+  /** pane-level controls for the end of the header (PaneView: HTML/TUI, splits) */
+  tools?: ReactNode;
 }) {
   const status = agent?.status;
   const { items, error, loaded, send, interrupt, cooldown, working, restoredDraft, inject } =
@@ -533,6 +536,7 @@ export function AgentView({
             </button>
           ))}
         </Pop>
+        {tools}
       </header>
       {signals && act && (() => {
         const rows = attentionRows(signals, roster ?? null, { paneId });

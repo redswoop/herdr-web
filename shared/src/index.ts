@@ -28,6 +28,8 @@ export {
   tabTree,
   treePanes,
   tabGroups,
+  terminalAsPane,
+  rosterPanes,
   type TabGroup,
   type PaneTree,
   type GroupBy,

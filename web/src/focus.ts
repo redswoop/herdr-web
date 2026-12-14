@@ -25,7 +25,14 @@ const overlay = () => [...document.querySelectorAll<HTMLElement>(OVERLAYS)].filt
 const activeCol = () => document.querySelector<HTMLElement>('.col.active');
 const composerIn = (root: ParentNode) => [...root.querySelectorAll<HTMLTextAreaElement>('.composer textarea')].find(shown) ?? null;
 const cardIn = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('.blocked-card')].find(shown) ?? null;
+// a pane shown as its terminal (TermScreen): xterm's own hidden textarea takes the keys
+const termIn = (root: ParentNode) => {
+  const screen = [...root.querySelectorAll<HTMLElement>('.term-screen')].find(shown);
+  return screen?.querySelector<HTMLTextAreaElement>('textarea.xterm-helper-textarea') ?? null;
+};
+const inTerm = (el: Element | null) => !!el?.closest('.term-screen');
 const composer = () => composerIn(activeCol() ?? document);
+const term = () => termIn(activeCol() ?? document.querySelector('.detail') ?? document.createDocumentFragment());
 const card = () => cardIn(activeCol() ?? document.querySelector('.detail') ?? document.createDocumentFragment());
 const editable = (el: Element | null) =>
   el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
@@ -49,11 +56,16 @@ export function focusHome({ soft = true }: { soft?: boolean } = {}): boolean {
   const ta = composer();
   // a draft in the composer means you are writing: the card waits its turn
   // (it is one Tab away), so a digit in your sentence can never answer it
-  const target = c && !ta?.value ? c : ta ?? c;
+  // a pane shown as its terminal has neither: the terminal is home
+  const target = (c && !ta?.value ? c : ta ?? c) ?? term();
   if (!target) return false;
   const active = document.activeElement;
   if (target === c && active && c.contains(active)) return true; // already somewhere in the card
-  if (soft && editable(active)) {
+  // a field in a column that is no longer the active one is not "in use":
+  // the route moved on (a split, a pane that just finished loading)
+  const stale = !!active?.closest('.col') && active.closest('.col') !== activeCol();
+  if (soft && !stale && editable(active)) {
+    if (inTerm(active)) return active === target || !!activeCol()?.contains(active) ? false : (focus(target), true);
     if (active !== ta || target === ta) return false;
     if (Date.now() - typedAt < 1500) return false;
   }
@@ -73,7 +85,7 @@ function ringStops(): HTMLElement[] {
   // every chat on screen, left to right: Tab walks composer → card per
   // column, then the list. Focus landing in a column makes it the active one.
   const cols = [...document.querySelectorAll<HTMLElement>('.col')].filter(shown);
-  const chats = cols.length ? cols.flatMap((c) => [composerIn(c), cardIn(c)]) : [composer(), card()];
+  const chats = cols.length ? cols.flatMap((c) => [composerIn(c), cardIn(c), termIn(c)]) : [composer(), card(), term()];
   return [...chats, row, deckRow].filter((e): e is HTMLElement => !!e);
 }
 
@@ -113,6 +125,16 @@ function onTab(e: KeyboardEvent) {
   const at = regionOf(active, stops);
   const next = at === -1 ? (back ? stops.length - 1 : 0) : (at + (back ? stops.length - 1 : 1)) % stops.length;
   e.preventDefault();
+  focus(stops[next]);
+}
+
+/** Step to the next (or previous) region of the Tab ring. A terminal keeps
+ *  Tab for the program in it, so it steps out with its own chord (TermScreen). */
+export function stepRegion(back: boolean) {
+  const stops = ringStops();
+  if (stops.length < 2) return;
+  const at = regionOf(document.activeElement, stops);
+  const next = at === -1 ? 0 : (at + (back ? stops.length - 1 : 1)) % stops.length;
   focus(stops[next]);
 }
 
@@ -158,7 +180,7 @@ function onKey(e: KeyboardEvent) {
   }
 
   if (editable(active)) return;
-  const ta = composer();
+  const ta = composer() ?? term();
   if (!ta) return;
 
   if (e.key === 'Escape') { if (focusHome({ soft: false })) e.preventDefault(); return; }

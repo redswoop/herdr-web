@@ -16,6 +16,7 @@ export default defineConfig({
     allowedHosts: [os.hostname().split('.')[0], '.ts.net'],
     fs: { allow: ['..'] },
     // HERDR_API_PROXY overrides the live daemon for Playwright / mock e2e.
-    proxy: { '/api': process.env.HERDR_API_PROXY || 'http://localhost:7683' },
+    // ws: a pane shown as its terminal is a WebSocket (/api/term/<pane>)
+    proxy: { '/api': { target: process.env.HERDR_API_PROXY || 'http://localhost:7683', ws: true } },
   },
 });

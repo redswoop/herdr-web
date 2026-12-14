@@ -119,7 +119,10 @@ Enrol a phone with `npm run link` on the box (QR → "Open in Capra").
 
 **Zero runtime dependencies, forever.** `node:` builtins only — the daemon
 must run with `node server.js` on a bare node ≥ 22. npm packages are allowed
-in `web/` only, where they get compiled away by the build. This is why Web
+in `web/` only, where they get compiled away by the build. (The WebSocket
+end of the terminal stream is `lib/ws.js` for the same reason; `ws` is a dev
+dependency of the e2e mock only. Terminals do need `python3` on the host, for
+the pty: without it they say so and everything else works.) This is why Web
 Push (VAPID + aes128gcm) is hand-rolled on `node:crypto` rather than pulling
 `web-push`.
 
@@ -147,6 +150,55 @@ Conventions:
 - New agent support = new adapter in `lib/adapters.js`: locate the session
   file for a pane, translate its records to the normalized event kinds, and
   answer "what is this agent blocked on".
+
+## Terminals (a pane as its terminal)
+
+Any herdr pane can be shown in the browser as a real terminal: xterm.js
+drawing the bytes of herdr's own attach stream. Nothing is scraped and the
+web owns no pty of its own program: it is one more herdr client.
+
+```
+browser  TermScreen.tsx (xterm.js)
+   ⇅  WebSocket /api/term/<pane>?cols=&rows=[&takeover=1]
+server   serveTerminal (server.js) · lib/ws.js (RFC 6455 on node: builtins)
+   ⇅  stdin/stdout + fd 3 for resizes
+lib/pty-bridge.py   a pty, because the attach needs a real tty (python3, stdlib)
+   ⇅
+`herdr terminal attach <terminal_id>`   hidden herdr command (0.9.5)
+```
+
+- **Wire.** Binary frames are bytes, both ways. Text frames are JSON:
+  client `{t:'r',c,r}` resize, `{t:'w',n}` wheel lines; server `{t:'open'}`,
+  `{t:'end',reason,message}` with reason `busy | taken | exited | gone | error`
+  (`lib/term.js` `endReason`, read off herdr's parting line).
+- **One holder.** herdr allows one attached client per terminal (the TUI does
+  not count). A second browser gets `busy` and must ask (`takeover=1`); the
+  displaced one gets `taken` and a button. Nothing reconnects by itself into
+  a terminal someone else holds.
+- **Size.** While attached, the pane's pty has the browser cell's size; on
+  detach it snaps back to the TUI's. So a hidden page detaches after 4 s.
+- **What does not go through the stream.** herdr turns mouse reporting on for
+  every attached client and types the reports into the program, so the
+  browser swallows the mouse-mode enables: drag selects text, the wheel goes
+  to `pane.scroll` (herdr's scrollback). A lone cursor key goes to
+  `pane.send_keys` by name, because the stream does not carry DECCKM and
+  `less`/`vim` would not see it otherwise.
+- **Auth.** A WebSocket is not bound by the same-origin policy: the upgrade
+  needs the token (cookie or `?token=`) and, without `?token=`, an `Origin`
+  equal to `Host`. Off entirely in the demo jail.
+- **Roster.** Panes without an agent are `roster.terminals`; the web dresses
+  them as quiet panes (`rosterPanes`, `shell: true`) for the tab strip and
+  the split layout. The session list, overview and Capra stay agents only.
+- **HTML | TUI.** `web/src/paneMode.ts`: a plain pane is a terminal; an agent
+  pane is its chat unless picked otherwise (per pane, per browser tab). A pane
+  the browser watched as a terminal stays one while an agent comes up in it
+  (trust and login prompts are TUI things) and turns into the chat when the
+  agent is up. An agent kind with no adapter (`chat: false`) is terminal only.
+- `POST /api/pane/<id>/split {direction}` and `/close` (plain terminals only)
+  are the two pane verbs the web has.
+
+The hidden command is not a public herdr API: if a herdr update breaks
+terminals, start at `lib/term.js` (`attachCommand`, `endReason`).
 
 ## Web UI (`web/`)
 

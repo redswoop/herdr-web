@@ -6,6 +6,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIX = path.join(__dirname, '../fixtures');
@@ -71,8 +72,18 @@ const log = {
   push: /** @type {object[]} */ ([]),
   /** rename / close of agents and workspaces */
   manage: /** @type {object[]} */ ([]),
+  /** what reached a pane's terminal socket: attach, input, resize, wheel */
+  term: /** @type {object[]} */ ([]),
   refreshes: 0,
 };
+
+// ── a pane as its terminal (/api/term/<pane>): a fake program that says its
+// size and echoes what is typed, enough to see the real client plumbing ──
+/** @type {Map<string, import('ws').WebSocket>} one attached client per pane, as herdr has it */
+const termClients = new Map();
+/** panes "attached in the TUI": a plain attach is refused until takeover */
+const termBusy = new Set();
+let paneSeq = 0;
 
 let chatSeq = 0;
 let pushSubscribed = false;
@@ -201,6 +212,11 @@ function resetState() {
   log.uploads.length = 0;
   log.push.length = 0;
   log.manage.length = 0;
+  log.term.length = 0;
+  for (const ws of termClients.values()) ws.close();
+  termClients.clear();
+  termBusy.clear();
+  paneSeq = 0;
   log.refreshes = 0;
   chatSeq = 0;
   pushSubscribed = false;
@@ -257,6 +273,16 @@ const server = http.createServer(async (req, res) => {
           sessionGen[paneId] = (sessionGen[paneId] ?? 0) + 1;
         }
       }
+      // end a pane's terminal as herdr would: { 'w1:p9': 'exited' | 'taken' | … }
+      if (body.termEnd) {
+        for (const [paneId, reason] of Object.entries(body.termEnd)) {
+          const ws = termClients.get(paneId);
+          termClients.delete(paneId);
+          ws?.send(JSON.stringify({ t: 'end', reason, message: `mock: ${reason}` }));
+          ws?.close();
+        }
+      }
+      if (body.termBusy) for (const paneId of body.termBusy) termBusy.add(paneId);
       if (body.herdrDown != null) {
         roster.herdrDown = body.herdrDown;
         roster.updatedAt = Date.now();
@@ -495,6 +521,47 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true });
   }
 
+  // split a terminal off a pane / close a plain terminal
+  if (req.method === 'POST' && seg[1] === 'pane' && seg[2] && (seg[3] === 'split' || seg[3] === 'close')) {
+    const paneId = decodeURIComponent(seg[2]);
+    const body = await readBody(req);
+    log.manage.push({ paneId, action: seg[3], ...body });
+    const from = [...roster.agents, ...(roster.terminals ?? [])].find((x) => x.paneId === paneId);
+    if (!from) return sendJson(res, 404, { error: `no pane ${paneId}` });
+    const tab = roster.tabs.find((t) => t.tabId === from.tabId);
+    if (seg[3] === 'close') {
+      if (roster.agents.some((x) => x.paneId === paneId)) return sendJson(res, 409, { error: 'an agent is running in this pane' });
+      roster.terminals = (roster.terminals ?? []).filter((x) => x.paneId !== paneId);
+      if (tab?.panes) {
+        tab.panes = tab.panes.filter((x) => x.paneId !== paneId);
+        if (tab.panes.length < 2) delete tab.panes;
+      }
+      roster.updatedAt = Date.now();
+      broadcastRoster();
+      return sendJson(res, 200, { ok: true });
+    }
+    paneSeq += 1;
+    const made = `${from.workspaceId}:p9${paneSeq}`;
+    roster.terminals = [...(roster.terminals ?? []), { paneId: made, workspaceId: from.workspaceId, tabId: from.tabId, label: null, title: 'zsh', cwd: from.cwd ?? '/home/armen', focused: false }];
+    if (tab) {
+      tab.panes ??= [{ paneId, x: 0, y: 0, w: 154, h: 52 }];
+      const r = tab.panes.find((x) => x.paneId === paneId) ?? tab.panes[0];
+      if (body.direction === 'down') {
+        const h = Math.floor(r.h / 2);
+        tab.panes.push({ paneId: made, x: r.x, y: r.y + h, w: r.w, h: r.h - h });
+        r.h = h;
+      } else {
+        const w = Math.floor(r.w / 2);
+        tab.panes.push({ paneId: made, x: r.x + w, y: r.y, w: r.w - w, h: r.h });
+        r.w = w;
+      }
+      tab.paneCount = tab.panes.length;
+    }
+    roster.updatedAt = Date.now();
+    broadcastRoster();
+    return sendJson(res, 200, { ok: true, paneId: made });
+  }
+
   if (seg[1] === 'agent' && seg[2]) {
     const paneId = decodeURIComponent(seg[2]);
     const action = seg[3];
@@ -614,6 +681,51 @@ const server = http.createServer(async (req, res) => {
   }
 
   sendJson(res, 404, { error: `no route ${url.pathname}` });
+});
+
+const wss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const seg = url.pathname.split('/').filter(Boolean);
+  if (seg[0] !== 'api' || seg[1] !== 'term' || !seg[2]) return socket.destroy();
+  const paneId = decodeURIComponent(seg[2]);
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    const takeover = url.searchParams.get('takeover') === '1';
+    const size = `${url.searchParams.get('cols')}x${url.searchParams.get('rows')}`;
+    log.term.push({ paneId, op: 'attach', takeover, size });
+    const end = (reason) => {
+      ws.send(JSON.stringify({ t: 'end', reason, message: `mock: ${reason}` }));
+      ws.close();
+    };
+    if (![...roster.agents, ...(roster.terminals ?? [])].some((x) => x.paneId === paneId)) return end('gone');
+    const held = termClients.get(paneId);
+    if ((held || termBusy.has(paneId)) && !takeover) return end('busy');
+    termBusy.delete(paneId);
+    if (held) {
+      held.send(JSON.stringify({ t: 'end', reason: 'taken', message: 'mock: taken' }));
+      held.close();
+    }
+    termClients.set(paneId, ws);
+    ws.send(JSON.stringify({ t: 'open' }));
+    ws.send(Buffer.from(`\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[H\x1b[2Jmock-term ${paneId}\r\n$ `), { binary: true });
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) {
+        const text = Buffer.from(data).toString('utf8');
+        log.term.push({ paneId, op: 'input', text });
+        ws.send(Buffer.from(text.replace(/\r/g, '\r\n$ ')), { binary: true });
+        return;
+      }
+      try {
+        const m = JSON.parse(String(data));
+        if (m.t === 'r') log.term.push({ paneId, op: 'resize', cols: m.c, rows: m.r });
+        if (m.t === 'w') log.term.push({ paneId, op: 'wheel', n: m.n });
+      } catch {}
+    });
+    ws.on('close', () => {
+      if (termClients.get(paneId) === ws) termClients.delete(paneId);
+      log.term.push({ paneId, op: 'detach' });
+    });
+  });
 });
 
 server.listen(PORT, '127.0.0.1', () => {

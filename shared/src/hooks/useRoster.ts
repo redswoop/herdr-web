@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiUrl, getServers, joinHost, type ServerConf } from '../api';
 import { getPlatform, type Platform, type SseClient } from '../platform';
-import type { Agent, HostState, Roster, Tab, Workspace } from '../types';
+import type { Agent, HostState, Roster, Tab, Terminal, Workspace } from '../types';
 
 const EMPTY: Roster = { agents: [], updatedAt: 0 };
 
@@ -187,7 +187,14 @@ function qualify(r: Roster, server: ServerConf, primary: boolean): Roster {
     host: id,
     ...(t.panes ? { panes: t.panes.map((p) => ({ ...p, paneId: q(p.paneId) })) } : {}),
   }));
-  return { ...r, agents, workspaces, tabs };
+  const terminals: Terminal[] = (r.terminals ?? []).map((t) => ({
+    ...t,
+    paneId: q(t.paneId),
+    workspaceId: q(t.workspaceId),
+    tabId: q(t.tabId),
+    host: id,
+  }));
+  return { ...r, agents, terminals, workspaces, tabs };
 }
 
 /**
@@ -236,6 +243,7 @@ export function useRoster() {
     const primary = list[0];
     const hosts: HostState[] = [];
     const agents: Agent[] = [];
+    const terminals: Terminal[] = [];
     const workspaces: Workspace[] = [];
     const tabs: Tab[] = [];
     let updatedAt = 0;
@@ -259,6 +267,7 @@ export function useRoster() {
       if (!r.updatedAt) continue;
       const q = qualify(r, s, isPrimary);
       agents.push(...q.agents);
+      terminals.push(...(q.terminals ?? []));
       workspaces.push(...(q.workspaces ?? []));
       tabs.push(...(q.tabs ?? []));
       updatedAt = Math.max(updatedAt, r.updatedAt);
@@ -267,6 +276,7 @@ export function useRoster() {
     const p = primary ? (slices[primary.id] ?? EMPTY_SLICE) : EMPTY_SLICE;
     const roster: Roster = {
       agents,
+      terminals,
       workspaces,
       tabs,
       updatedAt,

@@ -13,7 +13,7 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-sock-'));
 const SOCK = path.join(dir, 'h.sock');
 process.env.HERDR_SOCK = SOCK;
-const { rpc, subscribe, HerdrError, isPromptable, agentProcess, tabPanes } = await import('../lib/herdr.js');
+const { rpc, subscribe, HerdrError, isPromptable, agentProcess, tabPanes, paneIsChrome } = await import('../lib/herdr.js');
 
 // One scripted behavior per connection, consumed FIFO.
 const behaviors = [];
@@ -133,7 +133,7 @@ test('agentProcess finds claude on mac, where name is the version and MCP server
   assert.equal(agentProcess({}, 'claude'), null);
 });
 
-test('tabPanes: agent panes of a tab, left to right, only when two or more share it', () => {
+test('tabPanes: the panes of a tab, left to right, only when two or more share it', () => {
   // `herdr pane layout` for a claude | pi tab, as session.snapshot carries it
   const layout = {
     tab_id: 'w2Y:t6',
@@ -146,8 +146,13 @@ test('tabPanes: agent panes of a tab, left to right, only when two or more share
     { paneId: 'w2Y:p7', x: 0, y: 0, w: 77, h: 52 },
     { paneId: 'w2Y:pA', x: 77, y: 0, w: 77, h: 52 },
   ]);
-  // an agent beside a plain shell has nothing to sit beside
+  // a pane the web does not show (the caller's membership test) leaves one: nothing to lay out
   assert.equal(tabPanes(layout, (id) => id === 'w2Y:p7'), null);
+  // a one-row strip (the indicator widget, a status line) is chrome, not a place to work
+  const strip = { pane_id: 'w2Y:pS', rect: { x: 0, y: 52, width: 154, height: 1 } };
+  assert.equal(paneIsChrome(strip.rect), true);
+  assert.equal(paneIsChrome(layout.panes[0].rect), false);
+  assert.equal(tabPanes({ panes: [...layout.panes, strip] }, () => true).length, 2);
   assert.equal(tabPanes({ panes: [layout.panes[0]] }, () => true), null);
   assert.equal(tabPanes(undefined, () => true), null);
 });

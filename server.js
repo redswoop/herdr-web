@@ -6,7 +6,9 @@ import fs, { constants as fsConstants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rpc, subscribe, isPromptable, agentProcess, tabPanes } from './lib/herdr.js';
+import { rpc, subscribe, isPromptable, agentProcess, tabPanes, paneIsChrome, HERDR_SOCK } from './lib/herdr.js';
+import { attachTerminal, clampSize } from './lib/term.js';
+import { acceptWebSocket } from './lib/ws.js';
 import { adapterFor, lastTurnAt, readEvents, readEventsCached, forgetParsed, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
 import { MEDIA_DIR, sweepMedia } from './lib/media.js';
 import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
@@ -126,7 +128,7 @@ await coordinator.load();
 
 // ---------- roster ----------
 
-let roster = { agents: [], workspaces: [], tabs: [], herdrDown: false, updatedAt: 0, host: HOSTNAME };
+let roster = { agents: [], terminals: [], workspaces: [], tabs: [], herdrDown: false, updatedAt: 0, host: HOSTNAME };
 const rosterClients = new Set(); // SSE responses
 
 // paneId -> {status, at}: when this server last saw the pane's status flip.
@@ -241,6 +243,9 @@ async function doRefreshRoster() {
         stateLabels: a.state_labels ?? {},
         revision: a.revision,
         hasTranscript: !!session,
+        // an adapter reads this kind's session: the chat view can show it
+        // (false = herdr knows the agent, the web only has its terminal)
+        chat: !!adapterFor(a.agent),
         sessionId: session?.sessionId ?? null,
         // a parked claude's pane still owns the session it was parked from
         continuedFrom: session?.continuedFrom ?? null,
@@ -266,8 +271,25 @@ async function doRefreshRoster() {
           }
         : null,
     }));
-    const onRoster = new Set(agents.map((a) => a.paneId));
     const layoutOf = new Map((snap.layouts ?? []).map((l) => [l.tab_id, l]));
+    const rectOf = new Map((snap.layouts ?? []).flatMap((l) => (l.panes ?? []).map((p) => [p.pane_id, p.rect])));
+    // Plain panes: a shell, vim, an agent herdr has not recognised (yet). The
+    // web shows them as terminals (lib/term.js) beside the chats; the moment
+    // herdr detects an agent in one it moves to `agents` under the same pane
+    // id. None in the demo jail: a terminal is a shell outside the roots.
+    const agentPanes = new Set(agents.map((a) => a.paneId));
+    const terminals = DEMO ? [] : (snap.panes ?? [])
+      .filter((p) => !p.agent && !agentPanes.has(p.pane_id) && !paneIsChrome(rectOf.get(p.pane_id)))
+      .map((p) => ({
+        paneId: p.pane_id,
+        workspaceId: p.workspace_id,
+        tabId: p.tab_id,
+        label: p.label ?? null,
+        title: p.terminal_title_stripped ?? p.terminal_title ?? '',
+        cwd: p.foreground_cwd ?? p.cwd ?? null,
+        focused: !!p.focused,
+      }));
+    const onRoster = new Set([...agentPanes, ...terminals.map((t) => t.paneId)]);
     const tabs = (snap.tabs ?? []).filter((t) => !shownWs || shownWs.has(t.workspace_id)).map((t) => ({
       tabId: t.tab_id,
       workspaceId: t.workspace_id,
@@ -276,7 +298,7 @@ async function doRefreshRoster() {
       focused: !!t.focused,
       paneCount: t.pane_count,
       status: t.agent_status,
-      // where its agents sit in the TUI, when two or more share the tab
+      // where its panes (agents and terminals) sit in the TUI, when two or more share the tab
       panes: tabPanes(layoutOf.get(t.tab_id), (id) => onRoster.has(id)) ?? undefined,
     }));
     // status-transition detection for push. Compared against the last GOOD
@@ -304,9 +326,9 @@ async function doRefreshRoster() {
       // run whose pane is gone will never see a transition — retract them
       if (!rosterSeen) { rosterSeen = true; coordinator.keepOnly(new Set(lastStatus.keys())); }
     }
-    roster = { agents, workspaces, tabs, herdrDown: false, updatedAt: Date.now(), build: BUILD, bootedAt: BOOTED_AT, host: HOSTNAME };
+    roster = { agents, terminals, workspaces, tabs, herdrDown: false, updatedAt: Date.now(), build: BUILD, bootedAt: BOOTED_AT, host: HOSTNAME };
   } catch (e) {
-    roster = { agents: [], workspaces: [], tabs: [], herdrDown: true, error: String(e.message ?? e), updatedAt: Date.now(), build: BUILD, bootedAt: BOOTED_AT, host: HOSTNAME };
+    roster = { agents: [], terminals: [], workspaces: [], tabs: [], herdrDown: true, error: String(e.message ?? e), updatedAt: Date.now(), build: BUILD, bootedAt: BOOTED_AT, host: HOSTNAME };
   }
   const payload = `event: roster\ndata: ${JSON.stringify(roster)}\n\n`;
   for (const res of rosterClients) {
@@ -2122,6 +2144,31 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Panes as panes, agent or not: split a terminal off one, close a plain
+    // terminal. The terminal's stream is the WebSocket (/api/term/<pane>,
+    // see serveTerminal). Not in the demo jail: a shell is outside the roots.
+    if (req.method === 'POST' && seg[1] === 'pane' && seg[2] && seg[3]) {
+      if (DEMO) throw httpErr(404, 'not found');
+      const paneId = decodeURIComponent(seg[2]);
+      if (seg[3] === 'split') {
+        const { direction } = await readBody(req);
+        if (direction !== 'right' && direction !== 'down') throw httpErr(400, 'direction must be right or down');
+        const from = (await rpc('pane.get', { pane_id: paneId })).pane;
+        const cwd = from?.foreground_cwd ?? from?.cwd;
+        // focus stays where the TUI has it: the split is the browser's doing
+        const made = await rpc('pane.split', { target_pane_id: paneId, direction, focus: false, ...(cwd ? { cwd } : {}) });
+        await refreshRoster();
+        return sendJson(res, 200, { paneId: made.pane.pane_id });
+      }
+      if (seg[3] === 'close') {
+        // agents close through /api/agent/<pane>/close, which also drops their session pin
+        if (roster.agents.some((a) => a.paneId === paneId)) throw httpErr(409, 'that pane runs an agent: close the agent');
+        await rpc('pane.close', { pane_id: paneId });
+        refreshRoster();
+        return sendJson(res, 200, { ok: true });
+      }
+    }
+
     if (seg[1] === 'agent' && seg[2]) {
       const paneId = decodeURIComponent(seg[2]);
       const action = seg[3];
@@ -2433,6 +2480,153 @@ signalRunner.loadProbes().then((ids) => {
   signalRunner.start();
   console.log(`  signals: ${ids.join(' ')} (config ${signalsConfigPath()})`);
 });
+// ---------- terminals: a pane's raw stream over a WebSocket (lib/term.js) ----------
+//
+//   GET /api/term/<pane>?cols=&rows=[&takeover=1]   (Upgrade: websocket)
+//   server -> client  binary: terminal output, for xterm.js to write
+//                     text:   {t:'open'} | {t:'end', reason, message}
+//   client -> server  binary: input bytes (keys, paste)
+//                     text:   {t:'r', c, r} resize | {t:'w', n} wheel, n lines (up > 0)
+//
+// Each socket is one `herdr terminal attach`: herdr allows one attached client
+// per terminal, so a second browser has to ask (takeover=1) and the first is
+// told it was displaced ('taken') instead of the two fighting over the size.
+const TERM_FRAME_MAX = 1 << 20; // a paste; anything bigger is not a keyboard
+// a browser that stops reading must not buffer a busy pane into our heap
+const TERM_BACKLOG_MAX = 8 << 20;
+
+// The HTTP gate, for an upgrade. One thing is different: WebSockets are not
+// bound by the same-origin policy, so any page the browser has open could
+// connect here and ride the cookie (or, tokenless, nothing at all) into a
+// shell. A browser always sends Origin on a handshake: it must be this very
+// host, unless the caller proves itself with ?token= (multi-host fan-out).
+function upgradeRefusal(req, url) {
+  if (!hostAllowed(req)) return [421, 'Misdirected Request'];
+  const byQuery = !!TOKEN && tokenEq(url.searchParams.get('token'), TOKEN);
+  if (TOKEN && !byQuery) {
+    const cookie = (req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith('hw_token='));
+    if (!tokenEq(cookie?.slice('hw_token='.length), TOKEN)) return [401, 'Unauthorized'];
+  }
+  const origin = req.headers.origin;
+  if (origin && !byQuery) {
+    let host = null;
+    try { host = new URL(origin).host; } catch {}
+    if (!host || host.toLowerCase() !== String(req.headers.host ?? '').toLowerCase()) return [403, 'Forbidden'];
+  }
+  return null;
+}
+
+server.on('upgrade', (req, socket, head) => {
+  const refuse = ([code, text]) => {
+    console.warn(`${code} UPGRADE ${req.url?.split('?')[0]}`);
+    socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  };
+  let url;
+  try { url = new URL(req.url, 'http://x'); } catch { return refuse([400, 'Bad Request']); }
+  const seg = url.pathname.split('/').filter(Boolean);
+  if (seg[0] !== 'api' || seg[1] !== 'term' || !seg[2] || seg[3] || DEMO) return refuse([404, 'Not Found']);
+  const no = upgradeRefusal(req, url);
+  if (no) return refuse(no);
+  let paneId;
+  try { paneId = decodeURIComponent(seg[2]); } catch { return refuse([400, 'Bad Request']); }
+  const ws = acceptWebSocket(req, socket, head, { maxPayload: TERM_FRAME_MAX });
+  if (ws) void serveTerminal(ws, paneId, url);
+});
+
+// An attach passes the client's bytes to the program as they come, and herdr
+// does not tell the client when the program switches its cursor keys to
+// application mode (less, vim, man): xterm.js would keep sending `CSI B` to a
+// program listening for `SS3 B`. A lone cursor key therefore goes by NAME
+// through the API, and herdr encodes it for the mode the program is in.
+const CURSOR_KEYS = { A: 'Up', B: 'Down', C: 'Right', D: 'Left', H: 'Home', F: 'End' };
+const CURSOR_RUN = /^(?:\x1b\[[ABCDHF])+$/;
+
+async function serveTerminal(ws, paneId, url) {
+  const say = (o) => { try { ws.send(JSON.stringify(o)); } catch {} };
+  let term = null;
+  let size = clampSize(url.searchParams.get('cols'), url.searchParams.get('rows'));
+  // One at a time, in the order typed: a named key is an RPC, and the text
+  // typed after it must not overtake it.
+  let queue = Promise.resolve();
+  const inOrder = (fn) => { queue = queue.then(fn).catch(() => {}); };
+  const input = (data) => {
+    const text = data.length <= 64 ? data.toString('latin1') : '';
+    if (text && CURSOR_RUN.test(text)) {
+      const keys = [...text.matchAll(/\x1b\[([ABCDHF])/g)].map((m) => CURSOR_KEYS[m[1]]);
+      return inOrder(() => rpc('pane.send_keys', { pane_id: paneId, keys }));
+    }
+    inOrder(() => term?.write(data));
+  };
+  // The wheel walks herdr's own scrollback for the pane (what the TUI's wheel
+  // does at a prompt). A program on the alternate screen has none: no-op.
+  const wheel = (n) => inOrder(async () => {
+    const sc = (await rpc('pane.get', { pane_id: paneId })).pane?.scroll;
+    if (!sc) return;
+    const to = Math.max(0, Math.min(sc.max_offset_from_bottom ?? 0, (sc.offset_from_bottom ?? 0) + n));
+    if (to !== sc.offset_from_bottom) await rpc('pane.scroll', { pane_id: paneId, offset_from_bottom: to });
+  });
+  const early = []; // keys typed while the attach is still coming up
+  ws.on('error', () => {});
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) {
+      if (term) input(data);
+      else if (early.length < 64) early.push(data);
+      return;
+    }
+    let m;
+    try { m = JSON.parse(data.toString()); } catch { return; }
+    if (m?.t === 'r') {
+      size = clampSize(m.c, m.r);
+      term?.resize(size.cols, size.rows);
+    } else if (m?.t === 'w' && term) {
+      const n = Math.trunc(Number(m.n));
+      if (n && Math.abs(n) <= 500) wheel(n);
+    }
+  });
+  // proxies (vite dev, tailscale serve) drop a quiet socket; and a browser
+  // that vanished without a close must not hold the pane at its size forever
+  let alive = true;
+  ws.on('pong', () => { alive = true; });
+  const beat = setInterval(() => {
+    if (!alive) return ws.terminate();
+    alive = false;
+    try { ws.ping(); } catch {}
+  }, 25_000);
+  ws.on('close', () => {
+    clearInterval(beat);
+    term?.close();
+  });
+
+  let pane;
+  try {
+    pane = (await rpc('pane.get', { pane_id: paneId })).pane;
+    if (!pane?.terminal_id) throw new Error('no such pane');
+  } catch (e) {
+    say({ t: 'end', reason: 'gone', message: String(e.message ?? e) });
+    return ws.close();
+  }
+  if (ws.readyState !== ws.OPEN) return;
+  term = attachTerminal({
+    terminalId: pane.terminal_id,
+    cols: size.cols,
+    rows: size.rows,
+    takeover: url.searchParams.get('takeover') === '1',
+    sock: HERDR_SOCK,
+    onData: (d) => {
+      if (ws.readyState !== ws.OPEN) return;
+      if (ws.bufferedAmount > TERM_BACKLOG_MAX) return ws.close(4008, 'too slow');
+      ws.send(d);
+    },
+    onEnd: (e) => {
+      if (e.reason === 'exited' || e.reason === 'gone') scheduleRefresh(); // herdr closed the pane
+      if (e.reason !== 'closed') say({ t: 'end', ...e });
+      ws.close();
+    },
+  });
+  say({ t: 'open' });
+  for (const d of early.splice(0)) input(d);
+}
+
 server.listen(PORT, HOST, () => {
   console.log(`herdr-web listening on http://${HOST}:${PORT}${TOKEN ? ' (token auth on)' : ''}`);
   console.log(`  host ${HOSTNAME}, public ${PUBLIC_URL}; enrol a phone: npm run link (or GET /api/link)`);
