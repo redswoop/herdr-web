@@ -1012,6 +1012,20 @@ textarea::placeholder { color: var(--sub); }
 .sent-chip:hover { color: var(--accent); }
 .sent-chip.gone { color: var(--sub); opacity: 0.6; cursor: default; text-decoration: line-through; }
 
+/* ---------- asked: a question the agent put to you, and your answer ---------- */
+.asked {
+  align-self: flex-start; max-width: 88%;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+}
+.asked-q { color: var(--sub); font-size: calc(12.5px * var(--fs)); }
+.asked-a { color: var(--text); font-size: calc(13.5px * var(--fs)); font-weight: 600; overflow-wrap: break-word; }
+.asked-status { color: var(--sub); font-size: calc(12.5px * var(--fs)); }
+.asked-note { white-space: pre-wrap; font-weight: 400; }
+
 /* ---------- slash-command pill ---------- */
 .command-pill { align-self: flex-start; max-width: 88%; }
 .command-pill .cmd-head {

@@ -222,6 +222,10 @@ export interface TEvent {
   /** claude: model id + effort level of the API call that produced this */
   model?: string;
   effort?: string;
+  /** tool_result: the tool call failed or was refused */
+  error?: boolean;
+  /** tool_result of an AskUserQuestion: the picks, keyed by question text */
+  answers?: Record<string, string>;
 }
 
 /** A locally-sent prompt: rendered instantly, reconciled against the session file. */

@@ -810,3 +810,57 @@ test('pi command manifest: thinking levels, models from models-store.json as pro
     await fsp.rm(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- claude record shapes found by the 2026-12-13 tool survey ----------
+
+test('claude AskUserQuestion result carries the picks and the refusal flag', () => {
+  const [ok] = claude.translate({
+    type: 'user',
+    timestamp: '2026-12-13T16:59:27.112Z',
+    toolUseResult: { questions: [], answers: { 'Which tea?': 'Green' }, annotations: {} },
+    message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Your questions have been answered: "Which tea?"="Green". You can now continue with these answers in mind.' }] },
+  });
+  assert.deepEqual(ok.answers, { 'Which tea?': 'Green' });
+  assert.equal(ok.error, undefined);
+  const [no] = claude.translate({
+    type: 'user',
+    toolUseResult: 'User rejected tool use',
+    message: { content: [{ type: 'tool_result', tool_use_id: 't2', is_error: true, content: "The user doesn't want to proceed with this tool use." }] },
+  });
+  assert.equal(no.error, true);
+  assert.equal(no.answers, undefined);
+});
+
+test('claude tool result: an image or PDF read is named, not dumped as base64', () => {
+  const data = 'A'.repeat(40_000);
+  const [img] = claude.translate({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] }] },
+  });
+  assert.equal(img.text, '[image image/png, 29 KB]');
+  const [mixed] = claude.translate({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'page 1' }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }] }] },
+  });
+  assert.equal(mixed.text, 'page 1\n[document application/pdf, 29 KB]');
+});
+
+test('claude background task notification becomes a task note', () => {
+  const evs = claude.translate({
+    type: 'user',
+    timestamp: '2026-12-01T00:00:00Z',
+    message: { content: '<task-notification>\n<task-id>abc</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Port Mixmaster Heel to SCAD" finished</summary>\n<result>long report…</result>\n</task-notification>' },
+  });
+  assert.deepEqual(evs, [{ kind: 'note', name: 'task', text: 'Agent "Port Mixmaster Heel to SCAD" finished', ts: '2026-12-01T00:00:00Z' }]);
+  assert.deepEqual(claude.translate({ type: 'user', message: { content: '<task-notification>\n<task-id>abc</task-id>\n</task-notification>' } }), []);
+});
+
+test('claude skill command that leads with <command-message> is a command pill, not a user bubble', () => {
+  const [c] = claude.translate({
+    type: 'user',
+    message: { content: '<command-message>person</command-message>\n<command-name>/person</command-name>\n<command-args>bob</command-args>' },
+  });
+  assert.equal(c.kind, 'command');
+  assert.equal(c.name, '/person');
+  assert.equal(c.text, 'bob');
+});

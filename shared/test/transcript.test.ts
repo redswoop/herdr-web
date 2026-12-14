@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildNodes, fmtDur, fmtTok, stepFile, stepSummary, turnTexts } from '../src/transcript';
+import { answerAsked, buildNodes, fmtDur, fmtTok, stepFile, stepLabel, stepSummary, turnTexts, type Asked } from '../src/transcript';
 import type { Item, TEvent } from '../src/types';
 
 describe('buildNodes', () => {
@@ -214,5 +214,107 @@ describe('buildNodes: /compact', () => {
     expect(cmds).toHaveLength(2);
     expect(cmds[0]).toMatchObject({ name: '/model', out: '' });
     expect(cmds[1]).toMatchObject({ name: '', out: 'stray output' });
+  });
+});
+
+describe('asked: a question and its answer', () => {
+  const ask = (questions: unknown[], id = 'q1'): TEvent => ({
+    kind: 'tool_use', name: 'AskUserQuestion', text: '', id, input: { questions },
+  });
+  const run = (...evs: TEvent[]) =>
+    buildNodes(
+      [
+        { type: 'mine', mine: { key: 1, text: 'go', state: 'confirmed' }, at: 1e12 },
+        ...evs.map((ev, i): Item => ({ type: 'event', ev, key: 10 + i, at: 1e12 + 100 * (i + 1) })),
+      ],
+      false,
+    );
+  const TEA = { question: 'Which tea?', header: 'Tea', options: [], multiSelect: false };
+
+  it('breaks out of the activity group with the structured answer', () => {
+    const nodes = run(
+      { kind: 'tool_use', name: 'Bash', text: 'ls', id: 'b1', input: { command: 'ls' } },
+      { kind: 'tool_result', text: 'x', id: 'b1' },
+      ask([TEA]),
+      { kind: 'tool_result', text: 'Your questions have been answered: "Which tea?"="Green".', id: 'q1', answers: { 'Which tea?': 'Green' } },
+      { kind: 'assistant', text: 'Green it is.' },
+    );
+    expect(nodes.map((n) => n.type)).toEqual(['item', 'group', 'asked', 'item']);
+    const a = nodes[2] as Asked;
+    expect(a.state).toBe('answered');
+    expect(a.qa).toEqual([{ header: 'Tea', q: 'Which tea?', a: 'Green' }]);
+    // the receipt is not a stray "result" step anywhere
+    expect(nodes.filter((n) => n.type === 'group')).toHaveLength(1);
+  });
+
+  it('reads the answers back out of the result text when nothing structured came', () => {
+    const nodes = run(
+      ask([{ question: 'Which "noise" goes?' }, { question: 'And the rest?' }]),
+      {
+        kind: 'tool_result',
+        id: 'q1',
+        text: 'The user answered: "Which "noise" goes?"="NAS alerts (~77), Login codes", "And the rest?"="keep, "mostly"". You can now continue with these answers in mind.',
+      },
+    );
+    const a = nodes.find((n) => n.type === 'asked') as Asked;
+    expect(a.qa.map((x) => x.a)).toEqual(['NAS alerts (~77), Login codes', 'keep, "mostly"']);
+  });
+
+  it('a refusal is declined, with what the user said instead', () => {
+    const nodes = run(
+      ask([TEA]),
+      {
+        kind: 'tool_result',
+        id: 'q1',
+        error: true,
+        text: "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nneither, coffee\n\nNote: …",
+      },
+    );
+    const a = nodes.find((n) => n.type === 'asked') as Asked;
+    expect(a.state).toBe('declined');
+    expect(a.note).toBe('neither, coffee');
+    expect(a.qa[0].a).toBeNull();
+  });
+
+  it('stays pending until a result lands (grok, older claude)', () => {
+    const nodes = buildNodes(
+      [{ type: 'event', ev: { kind: 'tool_use', name: 'ask_user_question', text: '', id: 'g1', input: { questions: [TEA] } }, key: 1, at: 1e12 }],
+      true,
+    );
+    expect((nodes[0] as Asked).state).toBe('pending');
+  });
+
+  it('an unfamiliar result shape still shows something for a single question', () => {
+    const node: Asked = { type: 'asked', key: 'q', state: 'pending', qa: [{ header: '', q: 'Which tea?', a: null }], note: '' };
+    answerAsked(node, 'Green\nmore', undefined, false);
+    expect(node.qa[0].a).toBe('Green');
+  });
+
+  it('the copied turn carries the exchange', () => {
+    const nodes = run(
+      ask([TEA]),
+      { kind: 'tool_result', text: '', id: 'q1', answers: { 'Which tea?': 'Green' } },
+      { kind: 'assistant', text: 'Green it is.' },
+    );
+    expect([...turnTexts(nodes).values()][0]).toBe('**You:** go\n\nWhich tea? → Green\n\nGreen it is.');
+  });
+});
+
+describe('step labels and summaries for the long tail of tools', () => {
+  it('shortens MCP tool names', () => {
+    expect(stepLabel('mcp__claude_ai_Gmail__search_threads')).toBe('Gmail · search_threads');
+    expect(stepLabel('mcp__claude_ai_Google_Calendar__list_events')).toBe('Google Calendar · list_events');
+    expect(stepLabel('mcp__easel__chart')).toBe('easel · chart');
+    expect(stepLabel('Bash')).toBe('Bash');
+  });
+  it('a tool with no arguments has no gist, not "{}"', () => {
+    expect(stepSummary('ListAgents', {}, '{}')).toBe('');
+    expect(stepSummary('EnterPlanMode', {}, '{}')).toBe('');
+    expect(stepSummary('Mystery', {}, 'raw args')).toBe('raw args');
+  });
+  it('messages, feedback and plans say what they carry', () => {
+    expect(stepSummary('SendMessage', { to: 'herdr-web-91', summary: 'build is green', message: 'long' }, '')).toBe('→ herdr-web-91 · build is green');
+    expect(stepSummary('SendFeedback', { type: 'bug', title: 'card never drew' }, '')).toBe('card never drew');
+    expect(stepSummary('ExitPlanMode', { plan: '# Plan: create hello.txt\n\n1. …' }, '')).toBe('Plan: create hello.txt');
   });
 });

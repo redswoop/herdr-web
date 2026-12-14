@@ -27,7 +27,9 @@ import {
   fmtDur,
   fmtTok,
   stepFile,
+  stepLabel,
   stepSummary,
+  type Asked,
   type Item,
   type Mine,
   type Node,
@@ -213,6 +215,7 @@ export function Transcript({
         if (n.type === 'command') {
           return <CommandPill name={n.name} args={n.args} out={n.out} err={n.err} />;
         }
+        if (n.type === 'asked') return <AskedRow node={n} />;
         if (n.type === 'files') {
           return (
             <SentFiles files={n.files} caption={n.caption} attach={n.attach} host={host} onOpenFile={onOpenFile} />
@@ -341,6 +344,10 @@ const EventNode = memo(function EventNode({
       </View>
     );
   }
+  // a background task reporting in (it is what woke the agent for this turn)
+  if (ev.kind === 'note' && ev.name === 'task') {
+    return <Text style={styles.interrupt}>{`⚙ ${ev.text}`}</Text>;
+  }
   // long-press copies the whole message (CopyBubble) — replaces per-glyph
   // selection, disabled while the selectable/Fabric black-box bug is in play
   if (ev.kind === 'user') {
@@ -453,7 +460,7 @@ function StepRow({ step, onOpenFile }: { step: Step; onOpenFile: (path: string) 
   return (
     <View style={styles.step}>
       <Pressable style={styles.stepHead} onPress={() => setOpen((o) => !o)}>
-        <Text style={styles.stepName}>{step.name}</Text>
+        <Text style={styles.stepName}>{stepLabel(step.name)}</Text>
         <Pressable
           onPress={file ? () => onOpenFile(file) : undefined}
           style={{ flex: 1 }}
@@ -475,6 +482,25 @@ function StepRow({ step, onOpenFile }: { step: Step; onOpenFile: (path: string) 
           )}
         </View>
       )}
+    </View>
+  );
+}
+
+/** a question the agent asked, and the answer (the TUI's "Answered Claude's questions") */
+function AskedRow({ node }: { node: Asked }) {
+  const styles = useStyles(makeStyles);
+  return (
+    <View style={[styles.cmd, styles.asked]}>
+      {node.qa.map((x, i) => (
+        <View key={i} style={styles.askedQa}>
+          <Text style={styles.askedQ}>{x.q}</Text>
+          {node.state === 'answered' && <Text style={styles.askedA}>{`→ ${x.a ?? '(no answer)'}`}</Text>}
+        </View>
+      ))}
+      {node.state !== 'answered' && (
+        <Text style={styles.askedQ}>{node.state === 'declined' ? '✕ declined' : '… waiting for an answer'}</Text>
+      )}
+      {!!node.note && <Text style={styles.askedA}>{node.note}</Text>}
     </View>
   );
 }
@@ -758,6 +784,10 @@ const makeStyles = (t: Tokens) =>
     alignSelf: 'flex-start',
   },
   cmdHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  asked: { maxWidth: '88%', gap: 8, paddingHorizontal: 12 },
+  askedQa: { gap: 2 },
+  askedQ: { ...t.font('ui'), color: t.colors.sub, fontSize: t.sz('chat', 12) },
+  askedA: { ...t.font('ui', '700'), color: t.colors.text, fontSize: t.sz('chat', 13) },
   sent: { gap: 6, marginVertical: 4 },
   sentCaption: { ...t.font('ui'), color: t.colors.sub, fontSize: t.sz('chat', 13) },
   sentThumbs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

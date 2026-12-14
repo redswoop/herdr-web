@@ -912,6 +912,20 @@ async function blockedContext(paneId) {
       if (agent.agent === 'claude' && menu?.form !== 'ask' && menu?.options.some((o) => o.input)) {
         ctx = { kind: 'plan', plan: '', question: menu.question, options: menu.options };
         await attachPlanFile(ctx, screen);
+      } else if (agent.agent === 'claude' && menu && !menu.form && !menu.nav && menu.detail
+        && /^Do you want to\b/i.test(menu.question)) {
+        // claude 2.1.346 writes a tool call to the session file only with
+        // its result, so a permission prompt has no pending call to classify.
+        // Build the same card off the dialog — its title row ("Bash command",
+        // "Create file"), then what it would run — so the card says what is
+        // being approved and keeps its identity check (promptOf).
+        const [title, ...rest] = menu.detail.split('\n');
+        ctx = {
+          kind: 'permission',
+          tool: title.replace(/ command$/, ''),
+          detail: rest.join('\n') || menu.question,
+          options: menu.options,
+        };
       } else {
         ctx = menu ?? { kind: 'unknown' };
       }

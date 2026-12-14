@@ -13,7 +13,22 @@ export type Node =
   | { type: 'group'; key: string; steps: Step[]; startAt: number; endAt: number }
   | { type: 'meta'; key: string; dur: number | null; tok: number; ctx: number | null }
   | { type: 'command'; key: string; name: string; args: string; out: string; err: string }
-  | { type: 'files'; key: string; files: string[]; caption: string; attach: boolean; proactive: boolean };
+  | { type: 'files'; key: string; files: string[]; caption: string; attach: boolean; proactive: boolean }
+  | Asked;
+
+/** A question the agent put to the user (AskUserQuestion) and what came back.
+ *  The TUI prints "Answered Claude's questions: Q → A"; folded into an
+ *  activity group, the one exchange of the turn that was a decision vanished. */
+export type Asked = {
+  type: 'asked';
+  key: string;
+  /** pending: still up (older claude and grok write the call before it is
+   *  answered; claude 2.1.346 only with its result) */
+  state: 'pending' | 'answered' | 'declined';
+  qa: { header: string; q: string; a: string | null }[];
+  /** what the user said instead, when they declined with a reason */
+  note: string;
+};
 
 /**
  * Collapse each run of thought/tool_use/tool_result events into one activity
@@ -25,6 +40,7 @@ export type Node =
 export function buildNodes(items: Item[], working: boolean): Node[] {
   const nodes: Node[] = [];
   const sentIds = new Set<string>(); // SendUserFile calls — their receipts aren't worth a row
+  const asked = new Map<string, Asked>(); // open questions, by call id
   let group: { key: string; steps: Step[]; startAt: number; endAt: number } | null = null;
   let turn: {
     key: string;
@@ -129,6 +145,23 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
     }
     if (e.kind === 'tool_result' && e.id && sentIds.has(e.id)) continue;
 
+    // a question to the user and its answer: a decision, not plumbing
+    if (e.kind === 'tool_use' && isAskTool(e.name)) {
+      const qa = askedQuestions(e.input);
+      if (qa.length) {
+        flushGroup();
+        const node: Asked = { type: 'asked', key: `q${key}`, state: 'pending', qa, note: '' };
+        if (e.id) asked.set(e.id, node);
+        nodes.push(node);
+        continue;
+      }
+    }
+    if (e.kind === 'tool_result' && e.id && asked.has(e.id)) {
+      answerAsked(asked.get(e.id)!, e.text, e.answers, e.error === true);
+      asked.delete(e.id);
+      continue;
+    }
+
     if (e.kind === 'thought' || e.kind === 'tool_use' || e.kind === 'tool_result') {
       if (e.kind === 'tool_result' && e.id && group) {
         const call = group.steps.find(
@@ -163,6 +196,47 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
   flushGroup();
   if (!working) flushTurn();
   return nodes;
+}
+
+const isAskTool = (name?: string) => (name ?? '').toLowerCase().replace(/[^a-z]/g, '') === 'askuserquestion';
+
+function askedQuestions(input: unknown): Asked['qa'] {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(qs)) return [];
+  return qs
+    .map((q) => q as { question?: unknown; header?: unknown })
+    .filter((q) => typeof q?.question === 'string' && q.question)
+    .map((q) => ({ header: typeof q.header === 'string' ? q.header : '', q: q.question as string, a: null }));
+}
+
+const DECLINED = /^(Error: )?(The user doesn't want to proceed|User rejected|User declined)/;
+
+/** Fill an asked node from its tool result. Structured answers when the
+ *  harness ships them (claude's toolUseResult), else read back out of the
+ *  result text, which quotes each pair: "Question"="Answer", "Q2"="A2". */
+export function answerAsked(node: Asked, text: string, answers: Record<string, string> | undefined, error: boolean): void {
+  if (error || DECLINED.test(text)) {
+    node.state = 'declined';
+    node.note = text.match(/the user said:\s*\n([\s\S]*?)(?:\n\s*\n|$)/)?.[1]?.trim() ?? '';
+    return;
+  }
+  node.state = 'answered';
+  const at = node.qa.map((x) => text.indexOf(`"${x.q}"="`));
+  node.qa.forEach((x, i) => {
+    const own = answers?.[x.q];
+    if (typeof own === 'string') {
+      x.a = own;
+      return;
+    }
+    if (at[i] < 0) return;
+    const from = at[i] + x.q.length + 4;
+    // up to the next quoted pair, or the closing quote of the last one
+    const next = at.slice(i + 1).find((n) => n > from);
+    const end = next !== undefined ? text.lastIndexOf('"', next - 1) : text.lastIndexOf('"');
+    if (end >= from) x.a = text.slice(from, end);
+  });
+  // an unfamiliar result shape (another harness): one question, one answer
+  if (node.qa.length === 1 && node.qa[0].a === null && text.trim()) node.qa[0].a = firstLine(text).slice(0, 300);
 }
 
 /** SendUserFile's input → what the card shows; null when it isn't one */
@@ -269,11 +343,28 @@ export function stepSummary(name: string, input: unknown, args: string): string 
       const q = Array.isArray(qs) ? (qs[0] as { question?: string })?.question : '';
       return s(q) || 'ask a question';
     }
+    case 'SendMessage':
+      return [s(i.to) && `→ ${s(i.to)}`, s(i.summary) || firstLine(s(i.message))].filter(Boolean).join(' · ');
+    case 'SendFeedback':
+      return s(i.title) || s(i.type);
+    case 'ExitPlanMode':
+      return firstLine(s(i.plan)).replace(/^#+\s*/, '') || 'present the plan';
     default: {
       const first = Object.values(i).find((v) => typeof v === 'string' && v.trim());
-      return first ? firstLine(first as string) : firstLine(args);
+      if (first) return firstLine(first as string);
+      // a tool that takes no arguments (ListAgents, EnterPlanMode): the name says it all
+      return /^\s*(\{\s*\})?\s*$/.test(args) ? '' : firstLine(args);
     }
   }
+}
+
+/** The name a step row shows. MCP tools arrive as mcp__<server>__<tool>
+ *  ("mcp__claude_ai_Gmail__search_threads", 15% of all calls measured
+ *  2026-12-13), which pushes the gist off a phone row: "Gmail · search_threads". */
+export function stepLabel(name: string): string {
+  const m = name.match(/^mcp__(.+?)__(.+)$/);
+  if (!m) return name;
+  return `${m[1].replace(/^claude_ai_/, '').replace(/_/g, ' ')} · ${m[2]}`;
 }
 
 export function fmtDur(ms: number): string {
@@ -349,6 +440,9 @@ export function turnTexts(nodes: Node[]): Map<string, string> {
         replies.push(it.ev.text);
         keys.push(n.key);
       }
+    } else if (n.type === 'asked') {
+      // a question and its answer are conversation, unlike the tool calls
+      if (n.state !== 'pending') replies.push(askedText(n));
     } else if (n.type === 'meta') {
       keys.push(n.key);
       flush();
@@ -356,4 +450,12 @@ export function turnTexts(nodes: Node[]): Map<string, string> {
   }
   flush();
   return out;
+}
+
+/** an asked node as plain text: "Q → A" per question */
+export function askedText(n: Asked): string {
+  if (n.state === 'declined') {
+    return n.qa.map((x) => `${x.q} → (declined)`).join('\n') + (n.note ? `\n${n.note}` : '');
+  }
+  return n.qa.map((x) => `${x.q} → ${x.a ?? '…'}`).join('\n');
 }

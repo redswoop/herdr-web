@@ -1001,3 +1001,41 @@ test('claude draft text: the composer row, never the sent echo or a menu cursor'
   // …and with no composer drawn at all the echo alone is not a draft
   assert.equal(claudeDraftText('❯ lets go with another\n\n● Working on it\n'), null);
 });
+
+test('claude 2.1.346 permission prompt: the command between dashed rules is the detail', () => {
+  const m = parseMenuScreen(`
+● Bash(curl -s https://example.com -o page.html)
+
+${RULE}
+ Bash command
+
+ Download example.com page to page.html
+
+${'╌'.repeat(60)}
+ curl -s https://example.com -o page.html
+${'╌'.repeat(60)}
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: curl *
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+${RULE}
+`);
+  assert.equal(m.question, 'Do you want to proceed?');
+  assert.equal(m.detail, 'Bash command\nDownload example.com page to page.html\ncurl -s https://example.com -o page.html');
+  assert.equal(m.form, undefined);
+  // a plan's dashed rule sits right under the plan text, above a solid one: still the top
+  const plan = parseMenuScreen(`
+   3. Verify it.
+  ${'╌'.repeat(50)}
+  ${RULE}
+   Would you like to proceed?
+
+   ❯ 1. Yes, and use auto mode
+     2. Tell Claude what to change
+        shift+tab to approve with this feedback
+`);
+  assert.equal(plan.detail, '');
+});

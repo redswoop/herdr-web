@@ -13,7 +13,9 @@ import {
   fmtTok,
   isImagePath,
   stepFile,
+  stepLabel,
   stepSummary,
+  type Asked,
   type Node,
   type Step,
 } from '@herdr/shared';
@@ -200,6 +202,7 @@ export function Transcript({
         if (n.type === 'command') {
           return <CommandPill key={n.key} name={n.name} args={n.args} out={n.out} err={n.err} />;
         }
+        if (n.type === 'asked') return <AskedRow key={n.key} node={n} />;
         if (n.type === 'files') {
           return (
             <SentFiles
@@ -289,6 +292,10 @@ const EventNode = memo(function EventNode({ ev }: { ev: TEvent }) {
   if (ev.kind === 'note' && ev.name === 'error') {
     return <div className="note-error">⚠ {ev.text}</div>;
   }
+  // a background task reporting in (it is what woke the agent for this turn)
+  if (ev.kind === 'note' && ev.name === 'task') {
+    return <div className="interrupt-divider">⚙ {ev.text}</div>;
+  }
   if (ev.kind === 'user') {
     return <div className="msg user" dangerouslySetInnerHTML={{ __html: md(ev.text) }} />;
   }
@@ -302,6 +309,25 @@ const EventNode = memo(function EventNode({ ev }: { ev: TEvent }) {
         <pre dangerouslySetInnerHTML={{ __html: esc(clip(ev.text)) }} />
       </div>
     </details>
+  );
+});
+
+/* ---------- a question the agent asked, and the answer ---------- */
+
+const AskedRow = memo(function AskedRow({ node }: { node: Asked }) {
+  return (
+    <div className={`asked ${node.state}`}>
+      {node.qa.map((x, i) => (
+        <div className="asked-qa" key={i}>
+          <div className="asked-q">{x.q}</div>
+          {node.state === 'answered' && <div className="asked-a">→ {x.a ?? '(no answer)'}</div>}
+        </div>
+      ))}
+      {node.state !== 'answered' && (
+        <div className="asked-status">{node.state === 'declined' ? '✕ declined' : '… waiting for an answer'}</div>
+      )}
+      {node.note && <div className="asked-a asked-note">{node.note}</div>}
+    </div>
   );
 });
 
@@ -331,7 +357,7 @@ const ActivityGroup = memo(function ActivityGroup({
 
   const last = node.steps[node.steps.length - 1];
   const runningName =
-    last?.type === 'tool' && last.result === null ? last.name : 'thinking';
+    last?.type === 'tool' && last.result === null ? stepLabel(last.name) : 'thinking';
 
   const dur =
     node.startAt > EPOCH_MS && node.endAt > node.startAt ? node.endAt - node.startAt : null;
@@ -402,7 +428,7 @@ function StepRow({ step, onOpenFile }: { step: Step; onOpenFile: (path: string) 
   return (
     <div className="step">
       <button className="step-head" onClick={() => setOpen((o) => !o)}>
-        <span className="step-name">{step.name}</span>
+        <span className="step-name">{stepLabel(step.name)}</span>
         {file ? (
           <span
             className="step-sum step-file"
