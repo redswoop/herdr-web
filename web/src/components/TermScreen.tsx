@@ -12,8 +12,9 @@
 
    Mouse reporting stays off in the browser (herdr turns it on for every
    attached client, and an attach types a report it does not understand into
-   the program): drag selects like any text on the page, the wheel walks
-   herdr's scrollback through the server. */
+   the program): drag selects like any text on the page, and the wheel goes
+   to the server, which walks herdr's scrollback or, for claude on the
+   alternate screen, hands claude the wheel (server.js serveTerminal). */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -156,7 +157,12 @@ export function TermScreen({
       const lines = Math.trunc(wheelPx / rowPx);
       if (lines) {
         wheelPx -= lines * rowPx;
-        send(JSON.stringify({ t: 'w', n: -lines })); // wheel up = back in history
+        // the cell under the pointer (1-based), for a program that takes the wheel itself
+        const box = el.querySelector<HTMLElement>('.xterm-screen')?.getBoundingClientRect();
+        const at = (v: number, lo: number, span: number, n: number) => Math.max(1, Math.min(n, Math.floor(((v - lo) / (span || 1)) * n) + 1));
+        const x = box ? at(e.clientX, box.left, box.width, term.cols) : 1;
+        const y = box ? at(e.clientY, box.top, box.height, term.rows) : 1;
+        send(JSON.stringify({ t: 'w', n: -lines, x, y })); // wheel up = back in history
       }
       e.preventDefault();
       return false;

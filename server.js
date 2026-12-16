@@ -2486,7 +2486,8 @@ signalRunner.loadProbes().then((ids) => {
 //   server -> client  binary: terminal output, for xterm.js to write
 //                     text:   {t:'open'} | {t:'end', reason, message}
 //   client -> server  binary: input bytes (keys, paste)
-//                     text:   {t:'r', c, r} resize | {t:'w', n} wheel, n lines (up > 0)
+//                     text:   {t:'r', c, r} resize | {t:'w', n, x, y} wheel, n lines (up > 0)
+//                             at cell x,y (1-based, for a program that takes the wheel)
 //
 // Each socket is one `herdr terminal attach`: herdr allows one attached client
 // per terminal, so a second browser has to ask (takeover=1) and the first is
@@ -2540,6 +2541,13 @@ server.on('upgrade', (req, socket, head) => {
 // through the API, and herdr encodes it for the mode the program is in.
 const CURSOR_KEYS = { A: 'Up', B: 'Down', C: 'Right', D: 'Left', H: 'Home', F: 'End' };
 const CURSOR_RUN = /^(?:\x1b\[[ABCDHF])+$/;
+// Agents whose alternate-screen TUI takes mouse wheel reports (verified live:
+// claude 2.1.347 fullscreen; pi 1.10 in its default tuiMode "fullscreen",
+// whose TuiAltScreen consumes every wheel/mouse sequence). Anything else on
+// the alternate screen: no-op.
+const WHEEL_AGENTS = new Set(['claude', 'pi']);
+const WHEEL_REPORTS_MAX = 40; // per wheel message
+
 
 async function serveTerminal(ws, paneId, url) {
   const say = (o) => { try { ws.send(JSON.stringify(o)); } catch {} };
@@ -2558,10 +2566,23 @@ async function serveTerminal(ws, paneId, url) {
     inOrder(() => term?.write(data));
   };
   // The wheel walks herdr's own scrollback for the pane (what the TUI's wheel
-  // does at a prompt). A program on the alternate screen has none: no-op.
+  // does at a prompt). A program on the alternate screen has none (herdr
+  // reports 0 there even with shell history behind it), and claude's
+  // fullscreen view scrolls itself: it gets SGR wheel reports through the
+  // attach, ~1 line each (claude accelerates bursts on its own). The attach
+  // passes reports through blind, and a program that never asked for the mouse
+  // would get them typed in, so only agents known to take the wheel get them.
+  let wheelAt = { x: 1, y: 1 };
   const wheel = (n) => inOrder(async () => {
-    const sc = (await rpc('pane.get', { pane_id: paneId })).pane?.scroll;
+    const pane = (await rpc('pane.get', { pane_id: paneId })).pane;
+    const sc = pane?.scroll;
     if (!sc) return;
+    if (!sc.max_offset_from_bottom && !sc.offset_from_bottom) {
+      if (!WHEEL_AGENTS.has(pane.agent) || !term) return;
+      const btn = n > 0 ? 64 : 65;
+      term.write(Buffer.from(`\x1b[<${btn};${wheelAt.x};${wheelAt.y}M`.repeat(Math.min(Math.abs(n), WHEEL_REPORTS_MAX)), 'latin1'));
+      return;
+    }
     const to = Math.max(0, Math.min(sc.max_offset_from_bottom ?? 0, (sc.offset_from_bottom ?? 0) + n));
     if (to !== sc.offset_from_bottom) await rpc('pane.scroll', { pane_id: paneId, offset_from_bottom: to });
   });
@@ -2580,6 +2601,8 @@ async function serveTerminal(ws, paneId, url) {
       term?.resize(size.cols, size.rows);
     } else if (m?.t === 'w' && term) {
       const n = Math.trunc(Number(m.n));
+      const cell = (v, max) => Math.max(1, Math.min(max, Math.trunc(Number(v)) || 1));
+      if (m.x != null || m.y != null) wheelAt = { x: cell(m.x, size.cols), y: cell(m.y, size.rows) };
       if (n && Math.abs(n) <= 500) wheel(n);
     }
   });
