@@ -1,7 +1,7 @@
-/* Appearance prefs, mirrored from web/src/prefs.ts: theme + per-theme palette
-   pick + custom overrides follow you across devices through /api/prefs. The
-   phone caches the last answer in kv so boot doesn't flash the stock skin.
-   Text sizes are per-device (kv only, same four knobs as web). */
+/* Appearance prefs, mirrored from web/src/prefs.ts: per-theme palette pick +
+   custom overrides follow you across devices through /api/prefs. The phone
+   caches the last answer in kv so boot doesn't flash the stock skin. The theme
+   itself and text sizes are per-device (kv only, never on the wire). */
 import {
   apiUrl,
   clampFont,
@@ -120,7 +120,7 @@ function push() {
     fetch(apiUrl('/api/prefs'), {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ theme, colors, palette, base }),
+      body: JSON.stringify({ colors, palette, base }),
     }).catch(() => {});
   }, 400);
 }
@@ -136,9 +136,11 @@ function migrate(c: Colors): Colors {
   return Object.keys(m).length ? { ...rest, cyber: m } : rest;
 }
 
-function adopt(p: Wire): boolean {
+/** `local` = our own kv cache, the only source the theme is taken from; the
+ *  server's theme field (pre-2026-12 clients still write it) is ignored */
+function adopt(p: Wire, local = false): boolean {
   const next = {
-    theme: THEMES.includes(p.theme as Theme) ? (p.theme as Theme) : theme,
+    theme: local && THEMES.includes(p.theme as Theme) ? (p.theme as Theme) : theme,
     colors: migrate(p.colors ?? {}),
     palette: p.palette ?? palette,
     base: p.base ?? base,
@@ -169,7 +171,7 @@ export async function pullPrefs(): Promise<void> {
 export function initPrefs(): void {
   try {
     const raw = getPlatform().kv.get(CACHE_KEY);
-    if (raw) adopt(JSON.parse(raw) as Wire);
+    if (raw) adopt(JSON.parse(raw) as Wire, true);
     fonts = parseFonts(getPlatform().kv.get(FONTS_KEY));
   } catch {}
   rebuild();

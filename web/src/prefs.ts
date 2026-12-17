@@ -4,9 +4,11 @@ import { applyTheme, currentTheme, saveTheme, type Theme } from './theme';
 import { applyPalette, clearPalette, rainColors, setRainColors, stylesheetRole, ROLE_INFO, isRole, type Role } from '@redswoop/cyberdos/web';
 import { findPalette, migrateRoleKeys, palettesFor } from '@herdr/shared/cyber';
 
-/* Appearance prefs. Theme + per-theme colors follow you across devices
-   (stored server-side, cached locally so boot doesn't flash). Text sizes are
-   per-device: a phone and a 27" monitor want different type. */
+/* Appearance prefs. Per-theme colors and palette picks follow you across
+   devices (stored server-side, cached locally so boot doesn't flash). The
+   theme itself and text sizes are per-device: the laptop wants the stock skin
+   while the big boxes run cyber, and a phone and a 27" monitor want different
+   type. Colors are keyed by theme, so roaming them never fights the switch. */
 
 import {
   DEFAULT_FONTS,
@@ -204,11 +206,10 @@ function saved(t: Theme) {
   changed();
 }
 
-/** user-facing switch: transition, cookie, and every other device */
+/** user-facing switch: transition + this browser's cookie. Never synced. */
 export function setTheme(t: Theme) {
   applyTheme(t, { flip: true });
   saveTheme(t);
-  push();
 }
 
 function cacheColors() {
@@ -227,7 +228,7 @@ function push() {
     fetch(apiUrl('/api/prefs'), {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ theme: currentTheme(), colors, palette, base }),
+      body: JSON.stringify({ colors, palette, base }),
     }).catch(() => {});
   }, 400); // color pickers fire per pixel of drag
 }
@@ -237,7 +238,7 @@ async function pull() {
     const r = await get('/api/prefs');
     if (!r.ok) return;
     const { prefs } = (await r.json()) as {
-      prefs: { theme: Theme; colors: Colors; palette?: Picks; base?: Picks } | null;
+      prefs: { colors: Colors; palette?: Picks; base?: Picks } | null;
     };
     if (!prefs) return push(); // first device to ask seeds the server
     // a server that predates palettes omits the fields: keep our picks, don't zero them
@@ -248,10 +249,7 @@ async function pull() {
       applyColors();
       changed();
     }
-    if (prefs.theme !== currentTheme()) {
-      applyTheme(prefs.theme);
-      saveTheme(prefs.theme);
-    }
+    // prefs.theme (written by pre-2026-12 clients) is ignored: the skin is this browser's
   } catch {}
 }
 
@@ -268,9 +266,7 @@ export function initPrefs() {
   addEventListener('herdr-theme', (e) => applyColors((e as CustomEvent<Theme>).detail));
   // another device may have changed things while this tab slept
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && pull());
-  // a ?theme= link is an explicit choice: tell the server, don't let it overrule
-  if (new URLSearchParams(location.search).has('theme')) push();
-  else pull();
+  pull();
 }
 
 function changed() {
