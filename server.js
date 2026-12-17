@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { rpc, subscribe, isPromptable, agentProcess, tabPanes, paneIsChrome, HERDR_SOCK } from './lib/herdr.js';
 import { attachTerminal, clampSize } from './lib/term.js';
 import { acceptWebSocket } from './lib/ws.js';
-import { adapterFor, lastTurnAt, readEvents, readEventsCached, forgetParsed, listSessions, classifyBlocked, CLAUDE_DIR } from './lib/adapters.js';
+import { adapterFor, lastTurnAt, readEvents, readEventsCached, forgetParsed, listSessions, classifyBlocked, CLAUDE_DIR, sessionPlaces, newestMtime } from './lib/adapters.js';
 import { MEDIA_DIR, sweepMedia } from './lib/media.js';
 import { DEMO, DEMO_ROOTS, DEMO_PROBES, demoAllowed, demoAllowDir } from './lib/demo.js';
 import { liteEvents, trimEvents, windowEvents } from './lib/transcript-window.js';
@@ -1108,10 +1108,13 @@ async function listProjects() {
       if (!ent.isDirectory()) continue;
       const dir = await decodeClaudeProjectDir(ent.name);
       if (!dir) continue;
-      const st = await fsp.stat(path.join(base, ent.name)).catch(() => null);
-      note(dir, { lastActive: st?.mtimeMs ?? 0 });
+      note(dir, { lastActive: await newestMtime(path.join(base, ent.name)) });
     }
   } catch {}
+  // pi- and grok-only folders have no claude project dir
+  for (const p of await sessionPlaces()) {
+    if (await fsp.stat(p.dir).then((st) => st.isDirectory(), () => false)) note(p.dir, p);
+  }
   // collapse to repo identity where the dir is inside a repo
   const projects = new Map(); // key -> project
   for (const [dir, info] of seen) {
