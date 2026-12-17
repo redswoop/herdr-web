@@ -13,6 +13,7 @@ import {
   fmtTok,
   isImagePath,
   liveStep,
+  picId,
   stepFile,
   stepLabel,
   stepSummary,
@@ -50,6 +51,7 @@ export function Transcript({
   cancellableKey,
   onInterrupt,
   onOpenFile,
+  pic = null,
   onAway,
   host = null,
   scrollEndRef,
@@ -61,7 +63,12 @@ export function Transcript({
   working: boolean;
   cancellableKey: number | null; // mine bubble that gets tap-to-stop
   onInterrupt: () => void;
-  onOpenFile: (path: string) => void;
+  /** `pic`: the thumbnail that was clicked (its picStream id), so the viewer
+   *  can page through the chat's pictures from there */
+  onOpenFile: (path: string, pic?: string) => void;
+  /** the picture the viewer is showing: kept in view and marked, so paging
+   *  the viewer walks the transcript along with it */
+  pic?: string | null;
   /** follow state for a host that shows it elsewhere (Capra's status line) */
   onAway?: (away: boolean, unseen: boolean) => void;
   /** the server thumbnails come from (multi-host); null = primary */
@@ -159,6 +166,20 @@ export function Transcript({
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, []);
 
+  // the viewer stepped to another picture: bring its thumbnail (and what was
+  // said around it) into view. One already on screen stays where it is — the
+  // click that opened it must not yank the page from under the pointer.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !pic) return;
+    const t = el.querySelector<HTMLElement>(`[data-pic="${CSS.escape(pic)}"]`);
+    if (!t) return;
+    const box = el.getBoundingClientRect();
+    const r = t.getBoundingClientRect();
+    if (r.top >= box.top && r.bottom <= box.bottom) return;
+    t.scrollIntoView({ block: 'center' });
+  }, [pic]);
+
   const toBottom = () => {
     const el = ref.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
@@ -208,6 +229,8 @@ export function Transcript({
           return (
             <SentFiles
               key={n.key}
+              nodeKey={n.key}
+              cur={pic?.startsWith(`${n.key}:`) ? pic : null}
               files={n.files}
               caption={n.caption}
               attach={n.attach}
@@ -520,6 +543,8 @@ const rawUrl = (path: string, host: string | null) =>
  *  file viewer. Most of these live in a /tmp scratchpad that a reboot wipes,
  *  so a dead thumbnail folds to a "gone" chip instead of a broken image. */
 const SentFiles = memo(function SentFiles({
+  nodeKey,
+  cur,
   files,
   caption,
   attach,
@@ -527,23 +552,35 @@ const SentFiles = memo(function SentFiles({
   onOpenFile,
   onGrow,
 }: {
+  nodeKey: string;
+  /** the picture of this card the viewer has open (picStream id), if any */
+  cur: string | null;
   files: string[];
   caption: string;
   attach: boolean;
   host: string | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, pic?: string) => void;
   onGrow: () => void;
 }) {
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
-  const imgs = attach ? [] : files.filter((f) => isImagePath(f) && !gone.has(f));
-  const chips = files.filter((f) => !imgs.includes(f));
+  // a picture keeps its slot in `files` as its id (shared picStream agrees)
+  const imgs = attach
+    ? []
+    : files.map((f, slot) => ({ f, id: picId(nodeKey, slot) })).filter(({ f }) => isImagePath(f) && !gone.has(f));
+  const chips = files.filter((f) => !imgs.some((i) => i.f === f));
   return (
     <div className="sent-files">
       {caption && <div className="sent-caption">{caption}</div>}
       {imgs.length > 0 && (
         <div className={`sent-thumbs ${imgs.length === 1 ? 'solo' : ''}`}>
-          {imgs.map((f) => (
-            <button key={f} className="sent-thumb" title={f} onClick={() => onOpenFile(f)}>
+          {imgs.map(({ f, id }) => (
+            <button
+              key={id}
+              className={`sent-thumb ${id === cur ? 'cur' : ''}`}
+              data-pic={id}
+              title={f}
+              onClick={() => onOpenFile(f, id)}
+            >
               <img
                 src={rawUrl(f, host)}
                 alt={baseName(f)}

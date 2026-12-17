@@ -286,6 +286,47 @@ export function isImagePath(p: string): boolean {
   return IMG_EXT.test(p);
 }
 
+/** One picture the transcript drew, in reading order, with what was going on
+ *  around it: the viewer pages through these instead of the file's folder. */
+export type Pic = {
+  /** this occurrence (a file can be shown twice): node key + its slot */
+  id: string;
+  path: string;
+  /** the prompt of the turn it landed in, first line */
+  prompt: string;
+  /** its card's caption, else the last thing the agent said before it */
+  note: string;
+};
+export const picId = (nodeKey: string, slot: number) => `${nodeKey}:${slot}`;
+
+/** Every inline thumbnail of a transcript (sent files, pictures a record
+ *  carried), top to bottom. Attach-only cards draw no picture, so have none. */
+export function picStream(nodes: Node[]): Pic[] {
+  const out: Pic[] = [];
+  const line = (t: string, n: number) => firstLine(t).slice(0, n);
+  let prompt = '';
+  let said = '';
+  for (const n of nodes) {
+    if (n.type === 'item') {
+      const it = n.item;
+      if (it.type === 'mine') {
+        prompt = line(it.mine.text, 160);
+        said = '';
+      } else if (it.ev.kind === 'user') {
+        prompt = line(it.ev.text, 160);
+        said = '';
+      } else if (it.ev.kind === 'assistant' && it.ev.text.trim()) {
+        said = line(it.ev.text, 240);
+      }
+    } else if (n.type === 'files' && !n.attach) {
+      n.files.forEach((path, slot) => {
+        if (isImagePath(path)) out.push({ id: picId(n.key, slot), path, prompt, note: n.caption || said });
+      });
+    }
+  }
+  return out;
+}
+
 export function baseName(p: string): string {
   return p.split('/').filter(Boolean).pop() ?? p;
 }

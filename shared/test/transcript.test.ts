@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerAsked, buildNodes, fmtDur, fmtTok, liveStep, stepFile, stepLabel, stepSummary, turnTexts, type Asked } from '../src/transcript';
+import { answerAsked, buildNodes, fmtDur, fmtTok, liveStep, picStream, stepFile, stepLabel, stepSummary, turnTexts, type Asked } from '../src/transcript';
 import type { Item, TEvent } from '../src/types';
 
 describe('buildNodes', () => {
@@ -389,5 +389,31 @@ describe('step labels and summaries for the long tail of tools', () => {
     expect(stepSummary('SendMessage', { to: 'herdr-web-91', summary: 'build is green', message: 'long' }, '')).toBe('→ herdr-web-91 · build is green');
     expect(stepSummary('SendFeedback', { type: 'bug', title: 'card never drew' }, '')).toBe('card never drew');
     expect(stepSummary('ExitPlanMode', { plan: '# Plan: create hello.txt\n\n1. …' }, '')).toBe('Plan: create hello.txt');
+  });
+});
+
+describe('picStream', () => {
+  const ev = (key: number, e: Partial<TEvent>): Item => ({ type: 'event', key, at: key, ev: { text: '', ...e } as TEvent });
+  const sent = (key: number, files: string[], extra: Record<string, unknown> = {}) =>
+    ev(key, { kind: 'tool_use', name: 'SendUserFile', id: `s${key}`, input: { files, ...extra } });
+
+  it('lists the drawn pictures in reading order with their turn around them', () => {
+    const pics = picStream(
+      buildNodes(
+        [
+          ev(1, { kind: 'user', text: 'first ask\nmore' }),
+          sent(2, ['/t/a.png', '/t/notes.csv', '/t/b.jpg'], { caption: 'pass one' }),
+          sent(3, ['/t/hidden.png'], { display: 'attach' }),
+          ev(4, { kind: 'user', text: 'second ask' }),
+          ev(5, { kind: 'assistant', text: 'here you go\ndetails' }),
+          sent(6, ['/t/a.png']),
+        ],
+        false,
+      ),
+    );
+    expect(pics.map((p) => p.path)).toEqual(['/t/a.png', '/t/b.jpg', '/t/a.png']);
+    expect(new Set(pics.map((p) => p.id)).size).toBe(3); // the repeat is its own stop
+    expect(pics[1]).toMatchObject({ prompt: 'first ask', note: 'pass one' });
+    expect(pics[2]).toMatchObject({ prompt: 'second ask', note: 'here you go' });
   });
 });

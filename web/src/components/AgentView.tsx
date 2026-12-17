@@ -4,10 +4,12 @@ import {
   MODE_DESC,
   MODE_LABEL,
   MODE_ORDER,
+  buildNodes,
   chipName,
   ctxHeat,
   fmtTokens,
   isTuiChrome,
+  picStream,
   shortModel,
   sessionReadout,
   useAgentMode,
@@ -118,9 +120,27 @@ export function AgentView({
     (p: string) => `#/agent/${encodeURIComponent(paneId)}/file/${encodeURIComponent(p)}`,
     [paneId],
   );
-  const openFile = useCallback((p: string) => void (location.hash = fileHash(p)), [fileHash]);
-  // paging sideways through a folder's pictures: one history entry, not forty
-  const stepFile = useCallback((p: string) => location.replace(fileHash(p)), [fileHash]);
+  // every picture the transcript drew, and the one the viewer was opened on:
+  // from a thumbnail, ‹ › walk the chat's pictures instead of the file's folder
+  const pics = useMemo(() => picStream(buildNodes(items, false)), [items]);
+  const [pic, setPic] = useState<string | null>(null);
+  const openFile = useCallback(
+    (p: string, at?: string) => {
+      setPic(at ?? null);
+      location.hash = fileHash(p);
+    },
+    [fileHash],
+  );
+  // a path typed, picked from a folder or the recents: not a chat picture
+  const navFile = useCallback((p: string) => openFile(p), [openFile]);
+  // paging sideways through pictures: one history entry, not forty
+  const stepFile = useCallback(
+    (p: string, at: string | null) => {
+      setPic(at);
+      location.replace(fileHash(p));
+    },
+    [fileHash],
+  );
 
   // per-pane stack of viewed files (resolved paths), newest first, persisted
   // so it survives reloads; x-ing an entry only forgets it, never closes
@@ -584,6 +604,7 @@ export function AgentView({
         cancellableKey={cancellableKey}
         onInterrupt={interrupt}
         onOpenFile={openFile}
+        pic={file ? pic : null}
       />
 
       {showBlockedCard && ctx && (
@@ -651,10 +672,12 @@ export function AgentView({
       docked={wide && dock}
       veil={veil}
       history={fileHist}
+      stream={pics}
+      pic={pic}
       onClose={() => {
         location.hash = `#/agent/${encodeURIComponent(paneId)}`;
       }}
-      onNavigate={openFile}
+      onNavigate={navFile}
       onStep={stepFile}
       onLoaded={onFileLoaded}
       onRemoveHist={forgetFile}

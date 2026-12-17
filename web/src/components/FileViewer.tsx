@@ -15,6 +15,7 @@ import {
   mediaSiblings,
   togglePin,
   type DirOrder,
+  type Pic,
   type Places,
 } from '@herdr/shared';
 import { md } from '../md';
@@ -25,6 +26,11 @@ import { Pop } from './ui/Pop';
 
 const fileUrl = (path: string, cwd: string | null, raw = false) =>
   `/api/file${raw ? '/raw' : ''}?path=${encodeURIComponent(path)}&cwd=${encodeURIComponent(cwd ?? '')}`;
+
+/** where a sideways step lands: a file, and the chat picture it is (if one) */
+type To = { path: string; pic: string | null };
+const NO_PICS: Pic[] = [];
+const NO_DEAD: ReadonlySet<string> = new Set();
 
 // folder sort is a per-device habit, like the text sizes
 const ORDER_KEY = 'herdr.dirSort';
@@ -39,6 +45,8 @@ export function FileViewer({
   docked,
   veil = false,
   history,
+  stream = NO_PICS,
+  pic = null,
   onClose,
   onNavigate,
   onStep,
@@ -55,9 +63,15 @@ export function FileViewer({
   history: string[];
   onClose: () => void;
   onNavigate: (path: string) => void;
+  /** every picture the chat drew, in reading order */
+  stream?: Pic[];
+  /** the one of them this viewer was opened on: ‹ › then walk the chat, not
+   *  the file's folder. null → folder paging, as for any other file */
+  pic?: string | null;
   /** a sideways step to a sibling image/video: replaces the route instead of
-   *  stacking it, so back still leaves the viewer in one go */
-  onStep?: (path: string) => void;
+   *  stacking it, so back still leaves the viewer in one go. `pic` names the
+   *  chat picture stepped to (null: a folder step, or leaving the chat scope) */
+  onStep?: (path: string, pic: string | null) => void;
   onLoaded: (resolvedPath: string) => void;
   onRemoveHist: (path: string) => void;
 }) {
@@ -94,6 +108,11 @@ export function FileViewer({
   // a step through siblings keeps the current picture up until the next one's
   // meta lands (no "loading…" flash), and isn't a recent-files entry
   const steppingRef = useRef(false);
+  // chat pictures that turned out to be gone (a wiped scratchpad): stepped over
+  const [dead, setDead] = useState<ReadonlySet<string>>(NO_DEAD);
+  const walk = useRef<{ dir: 1 | -1; good: To | null }>({ dir: 1, good: null });
+  const chatRef = useRef({ stream, pic, dead });
+  chatRef.current = { stream, pic, dead };
   useEffect(() => {
     let gone = false;
     const stepping = steppingRef.current;
@@ -108,10 +127,28 @@ export function FileViewer({
       .then(async (r) => {
         const j = await r.json();
         if (gone) return;
-        if (!r.ok) setErr(j.error ?? r.statusText);
-        else {
+        if (!r.ok) {
+          // stepped onto a chat picture that no longer exists: keep walking
+          // the same way; none left that way → back to the one still up
+          const c = chatRef.current;
+          const at = stepping ? c.stream.findIndex((p) => p.id === c.pic) : -1;
+          if (at < 0) return setErr(j.error ?? r.statusText);
+          const gone = new Set(c.dead).add(path);
+          setDead(gone);
+          let to: To | null = null;
+          for (let i = at + walk.current.dir; i >= 0 && i < c.stream.length && !to; i += walk.current.dir) {
+            if (!gone.has(c.stream[i].path)) to = { path: c.stream[i].path, pic: c.stream[i].id };
+          }
+          to ??= walk.current.good;
+          if (to) {
+            steppingRef.current = true;
+            (onStep ?? onNavigate)(to.path, to.pic);
+          }
+        } else {
+          setErr(null);
           setInfo(j);
           setEdit(j.path);
+          walk.current.good = { path, pic: chatRef.current.pic };
           if (!stepping) onLoaded(j.path);
         }
       })
@@ -184,19 +221,38 @@ export function FileViewer({
       gone = true;
     };
   }, [sibDir, media, order]);
-  const idx = media && sibs && sibs.dir === sibDir && sibs.kind === media ? sibs.items.indexOf(info!.path) : -1;
-  const count = idx >= 0 ? sibs!.items.length : 0;
-  const prevPath = idx > 0 ? sibs!.items[idx - 1] : null;
-  const nextPath = idx >= 0 && idx < count - 1 ? sibs!.items[idx + 1] : null;
-  const step = (to: string | null) => {
+  const fIdx = media && sibs && sibs.dir === sibDir && sibs.kind === media ? sibs.items.indexOf(info!.path) : -1;
+  const fCount = fIdx >= 0 ? sibs!.items.length : 0;
+  // …or, opened off a thumbnail in the chat, through the chat's pictures
+  const live = dead.size ? stream.filter((p) => !dead.has(p.path)) : stream;
+  const cIdx = media === 'image' && pic ? live.findIndex((p) => p.id === pic) : -1;
+  const chat = cIdx >= 0;
+  const cur = chat ? live[cIdx] : null;
+  // this picture is in the chat too: the scope can flip either way
+  const inChat =
+    cur ?? (media === 'image' ? (live.find((p) => p.path === path || p.path === info!.path) ?? null) : null);
+  const idx = chat ? cIdx : fIdx;
+  const count = chat ? live.length : fCount;
+  const at = (i: number): To | null =>
+    i < 0 || i >= count ? null : chat ? { path: live[i].path, pic: live[i].id } : { path: sibs!.items[i], pic: null };
+  const prevTo = idx >= 0 ? at(idx - 1) : null;
+  const nextTo = idx >= 0 ? at(idx + 1) : null;
+  const step = (to: To | null, dir: 1 | -1 = 1) => {
     if (!to) return;
-    steppingRef.current = true;
-    (onStep ?? onNavigate)(to);
+    walk.current.dir = dir;
+    // the same file twice in a row is no fetch: nothing would clear the flag
+    if (to.path !== path) steppingRef.current = true;
+    (onStep ?? onNavigate)(to.path, to.pic);
+  };
+  const flipScope = () => {
+    if (chat) step({ path, pic: null });
+    else if (inChat) step({ path, pic: inChat.id });
   };
   // the next picture is likely next: warm it
+  const warm = media === 'image' && nextTo ? nextTo.path : null;
   useEffect(() => {
-    if (media === 'image' && nextPath) new Image().src = fileUrl(nextPath, null, true);
-  }, [media, nextPath]);
+    if (warm) new Image().src = fileUrl(warm, cwd, true);
+  }, [warm, cwd]);
 
   const [lightbox, setLightbox] = useState(false);
   useEffect(() => {
@@ -211,8 +267,8 @@ export function FileViewer({
     setLightbox(on);
   };
 
-  const keyRef = useRef({ prevPath, nextPath, lightbox, step, toggleLightbox });
-  keyRef.current = { prevPath, nextPath, lightbox, step, toggleLightbox };
+  const keyRef = useRef({ prevTo, nextTo, lightbox, step, toggleLightbox });
+  keyRef.current = { prevTo, nextTo, lightbox, step, toggleLightbox };
   useEffect(() => {
     if (!media) return;
     const onKey = (e: KeyboardEvent) => {
@@ -223,10 +279,10 @@ export function FileViewer({
       if (field && ((field as HTMLInputElement).value ?? 'x') !== '') return;
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const k = keyRef.current;
-      const to = e.key === 'ArrowLeft' ? k.prevPath : e.key === 'ArrowRight' ? k.nextPath : undefined;
-      if (to !== undefined) {
+      const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+      if (dir) {
         e.preventDefault(); // a focused <video> would seek instead
-        k.step(to);
+        k.step(dir < 0 ? k.prevTo : k.nextTo, dir);
       } else if (e.key === 'Escape' && k.lightbox) {
         e.stopPropagation(); // capture phase on window: nothing else hears this Esc
         k.toggleLightbox(false);
@@ -258,7 +314,8 @@ export function FileViewer({
       const dy = e.clientY - s.y;
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
         swipedAt.current = Date.now();
-        step(dx < 0 ? nextPath : prevPath);
+        if (dx < 0) step(nextTo, 1);
+        else step(prevTo, -1);
       }
     },
   };
@@ -297,15 +354,39 @@ export function FileViewer({
   const stepper = (): ReactNode =>
     count > 1 && (
       <>
-        <button className="media-step prev" aria-label="previous" disabled={!prevPath} onClick={() => step(prevPath)}>
+        <button className="media-step prev" aria-label="previous" disabled={!prevTo} onClick={() => step(prevTo, -1)}>
           ‹
         </button>
-        <button className="media-step next" aria-label="next" disabled={!nextPath} onClick={() => step(nextPath)}>
+        <button className="media-step next" aria-label="next" disabled={!nextTo} onClick={() => step(nextTo, 1)}>
           ›
         </button>
       </>
     );
   const counter = count > 1 ? `${idx + 1} / ${count}` : '';
+  // which set ‹ › walk; a button only when this picture is in both
+  const scope = (): ReactNode =>
+    inChat && (
+      <button
+        className="media-scope"
+        title={chat ? 'paging the pictures of this chat — switch to its folder' : 'paging its folder — switch to the pictures of this chat'}
+        onClick={flipScope}
+      >
+        {chat ? 'chat' : 'folder'} ⇄
+      </button>
+    );
+  // what the chat was doing when this picture landed; a click goes to it there
+  const context = (where: 'inline' | 'lightbox'): ReactNode =>
+    cur &&
+    (cur.prompt || cur.note) && (
+      <button
+        className={`media-ctx ${where === 'lightbox' ? 'lb-ctx' : ''}`}
+        title="show it in the chat"
+        onClick={() => (where === 'lightbox' ? toggleLightbox(false) : onClose())}
+      >
+        {cur.prompt && <span className="ctx-prompt">› {cur.prompt}</span>}
+        {cur.note && <span className="ctx-note">{cur.note}</span>}
+      </button>
+    );
 
   return (
     <div className={`file-viewer ${docked ? 'docked' : ''} ${veil ? 'nsfw' : ''}`}>
@@ -425,6 +506,8 @@ export function FileViewer({
             {!lightbox && stepper()}
           </div>
         )}
+        {/* docked, the transcript beside it already says this */}
+        {media && !docked && !lightbox && context('inline')}
         {info?.kind === 'audio' && (
           <audio className="file-audio" src={fileUrl(info.path, null, true)} controls preload="metadata" />
         )}
@@ -508,6 +591,7 @@ export function FileViewer({
 
       {info && info.kind !== 'dir' && (
         <footer className="file-meta">
+          {scope()}
           {counter && <span className="media-count">{counter} · </span>}
           {fmtSize(info.size)} · {new Date(info.mtime).toLocaleString()}
         </footer>
@@ -526,6 +610,7 @@ export function FileViewer({
                   {info.path.split('/').pop()}
                   {counter && <span className="lb-count"> · {counter}</span>}
                 </span>
+                {scope()}
                 {veil && (
                   <button className="veil-again" title="blur this again" onClick={() => veilAgain(info.path)}>
                     blur
@@ -536,6 +621,7 @@ export function FileViewer({
                 </button>
               </div>
               {stepper()}
+              {context('lightbox')}
             </div>
           </div>,
           document.body,

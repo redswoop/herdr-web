@@ -2071,3 +2071,26 @@ a.sig-item-label:hover { text-decoration: underline; }
   background: rgba(0,0,0,.5); color: #fff;
 }
 
+/* ---- paging the chat's pictures from the viewer ---- */
+/* the thumbnail the viewer has open */
+.sent-thumb.cur { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+/* chat ⇄ folder: which set ‹ › walk */
+.media-scope {
+  font: inherit; color: var(--sub); margin-right: 8px; padding: 0 6px;
+  border: 1px solid var(--line, currentColor); border-radius: var(--r-sm);
+}
+.media-scope:hover { color: var(--accent); border-color: var(--accent); }
+.lb-top .media-scope { pointer-events: auto; color: #fff; border-color: rgba(255, 255, 255, 0.35); font-size: 13px; margin: 0; }
+/* what the chat was doing when the picture landed */
+.media-ctx {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  width: 100%; margin-top: 8px; text-align: left; font-size: 13px; line-height: 1.35;
+}
+.media-ctx span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-ctx .ctx-prompt { color: var(--sub); }
+.media-ctx.lb-ctx {
+  position: absolute; left: 0; right: 0; bottom: 0; margin: 0;
+  padding: 24px 16px calc(env(safe-area-inset-bottom) + 10px);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); color: #fff;
+}
+.media-ctx.lb-ctx .ctx-prompt { color: rgba(255, 255, 255, 0.7); }
