@@ -68,7 +68,7 @@ export function StatusLine({
   const heat = ctxHeat(readout);
 
   const segs: {
-    key: Pop | 'cwd';
+    key: Pop | 'cwd' | 'nsfw';
     text: string;
     on?: () => void;
     cls?: string;
@@ -108,6 +108,10 @@ export function StatusLine({
       title: 'browse files here',
     });
   }
+
+  // a state, not a control: un-blurring is two deliberate taps behind the
+  // status chip, never one stray tap on the header
+  if (agent.nsfw) segs.push({ key: 'nsfw', text: 'nsfw', cls: 'veil-on', title: 'pictures stay blurred until you tap them' });
 
   const picker = pop === 'effort' ? effort : pop === 'model' ? model : null;
   const cur = picker ? currentValue(picker, readout) : null;
@@ -219,12 +223,17 @@ export function SessionChip({
   status,
   commands,
   disabled,
+  nsfw,
+  onNsfw,
   onSend,
   onPanel,
 }: {
   status: AgentStatus | undefined;
   commands: KindCommand[];
   disabled: boolean;
+  /** NSFW mode for this session, and its switch (absent: no row) */
+  nsfw?: boolean;
+  onNsfw?: (on: boolean) => void;
   onSend: (text: string) => Promise<void> | void;
   onPanel: (ui: NonNullable<KindCommand['ui']>) => void;
 }) {
@@ -241,7 +250,7 @@ export function SessionChip({
   useEffect(() => {
     if (disabled) close();
   }, [disabled, close]);
-  if (!verbs.length) return <span className={`chip ${status ?? ''}`}>{status ?? '—'}</span>;
+  if (!verbs.length && !onNsfw) return <span className={`chip ${status ?? ''}`}>{status ?? '—'}</span>;
 
   const run = async (cmd: KindCommand) => {
     if (cmd.effect === 'session' && armed !== cmd.verb) return setArmed(cmd.verb);
@@ -261,8 +270,10 @@ export function SessionChip({
       <button
         ref={chipRef}
         className={`chip session-chip ${status ?? ''} ${open ? 'on' : ''}`}
-        disabled={disabled}
-        title="new · rewind · resume"
+        // the picture blur must be reachable while the agent works: that is
+        // when the pictures arrive. Only the session verbs wait for it.
+        disabled={disabled && !onNsfw}
+        title={[...verbs.map((c) => c.label), ...(onNsfw ? ['blur pictures'] : [])].join(' · ')}
         onClick={() => (open ? close() : setOpen(true))}
       >
         {status ?? '—'}
@@ -282,11 +293,25 @@ export function SessionChip({
               </span>
             </div>
           ) : (
-            <button key={c.verb} className="mode-row" onClick={() => void run(c)}>
+            <button key={c.verb} className="mode-row" disabled={disabled} onClick={() => void run(c)}>
               <span className="mode-name">{c.label}</span>
               {c.desc && <span className="mode-desc">{c.desc}</span>}
             </button>
           ),
+        )}
+        {onNsfw && (
+          <button
+            className={`mode-row veil-row ${nsfw ? 'current' : ''}`}
+            role="switch"
+            aria-checked={!!nsfw}
+            onClick={() => {
+              close();
+              onNsfw(!nsfw);
+            }}
+          >
+            <span className="mode-name">{nsfw ? '❯ ' : ''}blur pictures</span>
+            <span className="mode-desc">{nsfw ? 'on · tap a picture to see it · tap here to turn off' : 'NSFW mode: pictures stay blurred until tapped'}</span>
+          </button>
         )}
       </Pop>
     </>

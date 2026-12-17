@@ -9,6 +9,7 @@ import { configureServers } from '@herdr/shared';
 import { Transcript } from '../components/Transcript';
 import { installBridge, isNative, onHost, send, V, type InitMsg, type ItemsMsg, type StatusMsg } from './bridge';
 import { installFonts } from './fonts';
+import { hide as hideVeil } from '../veil';
 import '../style.css';
 import '@redswoop/cyberdos/web/cyber.css';
 import '../theme-cyber.css';
@@ -27,6 +28,8 @@ function applyInit(m: InitMsg) {
   root.style.setProperty('--fs-code', String(m.fs.code));
   root.style.setProperty('--inset-bottom', `${m.insetBottom}px`);
   root.dataset.platform = m.platform;
+  // init lands before the first items, so nothing paints clear first
+  root.classList.toggle('nsfw', !!m.nsfw);
   configureServers([{ id: '', name: '', baseUrl: m.api.baseUrl, token: m.api.token }]);
 }
 
@@ -46,9 +49,16 @@ function Page() {
         } else if (m.type === 'items') setSt((s) => ({ ...s, items: m.items, loaded: m.loaded }));
         else if (m.type === 'status') setSt((s) => ({ ...s, error: m.error, working: m.working, cancellableKey: m.cancellableKey }));
         else if (m.type === 'scrollEnd') scrollEnd.current?.();
+        else if (m.type === 'veil') hideVeil(m.path, false);
       }),
     [],
   );
+
+  useEffect(() => {
+    const on = (e: Event) => send({ type: 'reveal', path: String((e as CustomEvent).detail) });
+    document.addEventListener('herdr-unveil', on);
+    return () => document.removeEventListener('herdr-unveil', on);
+  }, []);
 
   // http(s) links: the host decides what opens them (Safari/Chrome via Linking
   // on the phone, a new tab in the harness) — the page itself never navigates

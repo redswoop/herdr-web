@@ -15,6 +15,7 @@ import { currentOverrides } from '../prefs';
 import { useScrollOnSend } from '../device-prefs';
 import { TX_HTML } from '../tx-bundle';
 import { tick, toast } from '../toast';
+import { onHide, reveal } from '../veil';
 
 const V = 2;
 
@@ -25,6 +26,7 @@ type PageMsg =
   | { type: 'interrupt' }
   | { type: 'copy'; text: string }
   | { type: 'away'; away: boolean; unseen: boolean }
+  | { type: 'reveal'; path: string }
   | { type: 'gesture'; name: 'flip' }
   | { type: 'log'; level: 'log' | 'warn' | 'error'; msg: string };
 
@@ -39,6 +41,7 @@ export function TxWebView({
   onFlip,
   host = null,
   paneId = '',
+  nsfw = false,
 }: {
   items: Item[];
   error: string | null;
@@ -51,6 +54,8 @@ export function TxWebView({
   onFlip?: () => void;
   host?: string | null;
   paneId?: string;
+  /** NSFW mode: the page blurs its pictures until tapped */
+  nsfw?: boolean;
 }) {
   const t = useTheme();
   const styles = useStyles(makeStyles);
@@ -77,15 +82,18 @@ export function TxWebView({
       platform: Platform.OS === 'ios' ? 'ios' : 'android',
       api: { baseUrl: s?.baseUrl ?? '', token: s?.token ?? null },
       paneId,
+      nsfw,
       host,
       insetBottom: 0, // the composer sits under the transcript; the inset is its
       scrollOnSend,
     };
-  }, [t, host, paneId, scrollOnSend]);
+  }, [t, host, paneId, nsfw, scrollOnSend]);
 
   useEffect(() => {
     if (ready) push(init);
   }, [ready, init, push]);
+  // hidden again in the native viewer: the page blurs its thumb too
+  useEffect(() => onHide((path) => push({ type: 'veil', path })), [push]);
 
   // two messages, not one: the item list is the expensive push (serialised
   // and re-diffed in the page), and a working/stop/error flip must not
@@ -125,6 +133,9 @@ export function TxWebView({
             tick();
             toast('copied');
           });
+          break;
+        case 'reveal':
+          reveal(m.path);
           break;
         case 'gesture':
           if (m.name === 'flip') onFlip?.();

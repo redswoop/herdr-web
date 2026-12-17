@@ -4,6 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { fenceRuns, parseMd, type Block, type Inline } from '@herdr/shared';
 import { tick, toast } from '../toast';
 import { alpha, mix, useStyles, useTheme, type Tokens } from '../theme';
+import { Veil } from '../veil';
 import { chunkFrags, splitInlineSegs, splitPlain } from './segment';
 import { transcriptDebug } from './debug';
 
@@ -185,18 +186,20 @@ function MdImage({
     );
   }
   return (
-    <Pressable onPress={open} style={({ pressed }) => pressed && styles.pressed} unstable_pressDelay={130}>
-      <Image
-        source={{ uri }}
-        style={[styles.img, { aspectRatio: aspect }]}
-        resizeMode="contain"
-        accessibilityLabel={block.alt}
-        onLoad={(e) => {
-          const s = e.nativeEvent.source;
-          if (s?.width && s?.height) setAspect(s.width / s.height);
-        }}
-      />
-    </Pressable>
+    <Veil id={block.src} style={[styles.img, { aspectRatio: aspect }]}>
+      <Pressable onPress={open} style={({ pressed }) => pressed && styles.pressed} unstable_pressDelay={130}>
+        <Image
+          source={{ uri }}
+          style={[styles.img, { aspectRatio: aspect }]}
+          resizeMode="contain"
+          accessibilityLabel={block.alt}
+          onLoad={(e) => {
+            const s = e.nativeEvent.source;
+            if (s?.width && s?.height) setAspect(s.width / s.height);
+          }}
+        />
+      </Pressable>
+    </Veil>
   );
 }
 

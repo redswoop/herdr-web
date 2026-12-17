@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { getPlatform, hostOf } from '@herdr/shared';
 import { useRoster } from '../../../src/roster';
 import { FileViewer } from '../../../src/components/FileViewer';
+import { usePaneNsfw } from '@herdr/shared/hooks/usePaneNsfw';
+import { VeilProvider } from '../../../src/veil';
 import { fileScreenFor } from '../../../src/file-routes';
 import { useStyles, type Tokens } from '../../../src/theme';
 
@@ -32,6 +34,7 @@ export default function FileScreen() {
   const { roster } = useRoster();
   const agent = roster.agents.find((a) => a.paneId === paneId);
   const cwd = agent?.cwd ?? null;
+  const [veil] = usePaneNsfw(paneId, agent);
 
   const histKey = `herdr.fileHist.${paneId}`;
   const kv = getPlatform().kv;
@@ -64,6 +67,7 @@ export default function FileScreen() {
     // no native header here; the card's own safe area keeps the path bar
     // clear of the status bar on both platforms
     <SafeAreaView edges={['top']} style={styles.root}>
+      <VeilProvider value={veil}>
       <FileViewer
         path={path}
         cwd={cwd}
@@ -75,6 +79,7 @@ export default function FileScreen() {
         onLoaded={onLoaded}
         onRemoveHist={(p) => mutateHist((h) => h.filter((x) => x !== p))}
       />
+      </VeilProvider>
     </SafeAreaView>
   );
 }

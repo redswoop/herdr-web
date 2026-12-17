@@ -27,6 +27,8 @@ export interface InitMsg {
   /** where /api/file/raw lives for thumbnails, with its token */
   api: { baseUrl: string; token: string | null };
   paneId: string;
+  /** NSFW mode: the page draws its pictures blurred until tapped (veil.ts) */
+  nsfw?: boolean;
   host: string | null;
   /** px the native shell wants kept clear at the bottom (home indicator) */
   insetBottom: number;
@@ -50,7 +52,13 @@ export interface StatusMsg {
   cancellableKey: number | null;
 }
 
-export type HostMsg = InitMsg | ItemsMsg | StatusMsg | { type: 'scrollEnd' };
+export type HostMsg =
+  | InitMsg
+  | ItemsMsg
+  | StatusMsg
+  | { type: 'scrollEnd' }
+  /** NSFW mode: the host blurred this file again (its viewer's button) */
+  | { type: 'veil'; path: string };
 
 export type PageMsg =
   | { type: 'ready'; v: number }
@@ -59,6 +67,8 @@ export type PageMsg =
   | { type: 'interrupt' }
   | { type: 'copy'; text: string }
   | { type: 'away'; away: boolean; unseen: boolean }
+  /** NSFW mode: a blurred picture was tapped clear (its file path) */
+  | { type: 'reveal'; path: string }
   /** the A/B gesture (two-finger double-tap), detected in the page */
   | { type: 'gesture'; name: 'flip' }
   | { type: 'log'; level: 'log' | 'warn' | 'error'; msg: string };

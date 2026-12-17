@@ -47,6 +47,8 @@ export function AgentHeader({
   onSend,
   onPanel,
   onOpenDir,
+  nsfw,
+  onNsfw,
 }: {
   paneId: string;
   agent: Agent | undefined;
@@ -70,6 +72,9 @@ export function AgentHeader({
   onSend: (text: string) => Promise<void> | void;
   onPanel: (ui: NonNullable<KindCommand['ui']>) => void;
   onOpenDir: (path: string) => void;
+  /** NSFW mode for this session, and its switch */
+  nsfw?: boolean;
+  onNsfw?: (on: boolean) => void;
 }) {
   const t = useTheme();
   const styles = useStyles(makeStyles);
@@ -82,7 +87,9 @@ export function AgentHeader({
   // the status pill's sheet (new · rewind · resume) lives in the StatusLine
   const [sessionOpen, setSessionOpen] = useState(false);
   const hasLifecycle = commands.some((c) => ['new', 'rewind', 'resume'].includes(c.verb));
-  const pillTap = online && !disabled && hasLifecycle ? () => setSessionOpen(true) : undefined;
+  // the picture blur lives in that sheet and is wanted while the agent works
+  // (that is when pictures arrive), so the pill opens whenever it has a row
+  const pillTap = online && (onNsfw || (!disabled && hasLifecycle)) ? () => setSessionOpen(true) : undefined;
 
   return (
     <View style={[styles.wrap, { paddingTop: insets.top }]}>
@@ -111,6 +118,8 @@ export function AgentHeader({
                 style={[styles.sub, { flexShrink: 1 }]}
                 session={sessionOpen}
                 onSessionClose={() => setSessionOpen(false)}
+                nsfw={nsfw}
+                onNsfw={onNsfw}
                 onSend={onSend}
                 onPanel={onPanel}
                 onOpenDir={onOpenDir}
@@ -135,7 +144,7 @@ export function AgentHeader({
           disabled={!pillTap}
           hitSlop={8}
           accessibilityLabel={online ? `status ${status ?? 'unknown'}` : 'link lost, reconnecting'}
-          accessibilityHint={pillTap ? 'new, rewind or resume the session' : undefined}
+          accessibilityHint={pillTap ? 'session: new, rewind, resume, blur pictures' : undefined}
         >
           <StatusDot status={online ? status : 'blocked'} color={sColor} size={8} />
           <Text style={[styles.statusText, { color: sColor }, t.glow(sColor, 6)]}>

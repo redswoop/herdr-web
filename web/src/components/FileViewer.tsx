@@ -18,6 +18,7 @@ import {
   type Places,
 } from '@herdr/shared';
 import { md } from '../md';
+import { hide as veilAgain } from '../veil';
 import type { FileInfo } from '../types';
 import { ContextMenu, menuAt, type MenuItem, type MenuState } from './ui/ContextMenu';
 import { Pop } from './ui/Pop';
@@ -36,6 +37,7 @@ export function FileViewer({
   path,
   cwd,
   docked,
+  veil = false,
   history,
   onClose,
   onNavigate,
@@ -47,6 +49,8 @@ export function FileViewer({
   cwd: string | null;
   /** true → fills a split pane (desktop); false → full-screen overlay (phone) */
   docked: boolean;
+  /** the session is in NSFW mode: pictures and videos open blurred (veil.ts) */
+  veil?: boolean;
   /** resolved paths previously viewed in this pane, most recent first */
   history: string[];
   onClose: () => void;
@@ -264,6 +268,7 @@ export function FileViewer({
     const src = fileUrl(info.path, null, true);
     return media === 'image' ? (
       <img
+        key={info.path}
         className={where === 'inline' ? 'file-img' : 'lb-media'}
         src={src}
         alt={info.path}
@@ -303,7 +308,7 @@ export function FileViewer({
   const counter = count > 1 ? `${idx + 1} / ${count}` : '';
 
   return (
-    <div className={`file-viewer ${docked ? 'docked' : ''}`}>
+    <div className={`file-viewer ${docked ? 'docked' : ''} ${veil ? 'nsfw' : ''}`}>
       <header className="bar file-bar">
         <button className="ghost file-close" aria-label="close file" onClick={onClose}>
           <span className="only-narrow">←</span>
@@ -318,6 +323,12 @@ export function FileViewer({
             if (e.key === 'Enter' && edit.trim()) onNavigate(edit.trim());
           }}
         />
+        {veil && media && info && (
+          // the touch route back to blurred (mouse: Alt+click, or the corner button)
+          <button className="ghost file-toggle veil-again" title="blur this again" onClick={() => veilAgain(info.path)}>
+            blur
+          </button>
+        )}
         {places && (
           <button
             className={`ghost file-toggle file-home ${info?.path === places.home ? 'dim' : ''}`}
@@ -507,7 +518,7 @@ export function FileViewer({
         // under one wrapper, like ContextMenu: skins restyle body's children
         createPortal(
           <div className="ctx-layer">
-            <div className="lightbox" role="dialog" aria-label="full window" {...swipeHandlers}>
+            <div className={`lightbox ${veil ? 'nsfw' : ''}`} role="dialog" aria-label="full window" {...swipeHandlers}>
               <div className="lb-backdrop" onClick={tap(() => toggleLightbox(false))} />
               {mediaEl('lightbox')}
               <div className="lb-top">
@@ -515,6 +526,11 @@ export function FileViewer({
                   {info.path.split('/').pop()}
                   {counter && <span className="lb-count"> · {counter}</span>}
                 </span>
+                {veil && (
+                  <button className="veil-again" title="blur this again" onClick={() => veilAgain(info.path)}>
+                    blur
+                  </button>
+                )}
                 <button className="lb-close" aria-label="close full window" onClick={() => toggleLightbox(false)}>
                   ✕
                 </button>

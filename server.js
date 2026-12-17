@@ -20,6 +20,7 @@ import {
 } from './lib/screen.js';
 import { PushStore, Coordinator } from './lib/notify.js';
 import { loadPrefs, savePrefs } from './lib/prefs.js';
+import { NsfwStore } from './lib/nsfw.js';
 import { places, savePins } from './lib/places.js';
 import { SignalStore, SignalRunner, loadConfig as loadSignalsConfig, configPath as signalsConfigPath, stateDir as signalsStateDir } from './lib/signals.js';
 import { shortHost, resolveBindHost, publicUrl, capraLink, tailscaleInfo } from './lib/host.js';
@@ -182,6 +183,8 @@ async function watchedDialog(paneId, kind, status) {
 // Coalesce concurrent callers (interval + event debounce) — overlapping runs
 // could double-fire coordinator.onTransition for the same status change.
 let refreshInFlight = null;
+// sessions marked "blur the pictures" (lib/nsfw.js)
+const nsfw = await new NsfwStore().load();
 function refreshRoster() {
   refreshInFlight ??= doRefreshRoster().finally(() => { refreshInFlight = null; });
   return refreshInFlight;
@@ -249,6 +252,8 @@ async function doRefreshRoster() {
         sessionId: session?.sessionId ?? null,
         // a parked claude's pane still owns the session it was parked from
         continuedFrom: session?.continuedFrom ?? null,
+        // pictures stay blurred until tapped (sticky per session, follows the pane)
+        nsfw: nsfw.paneFlag(a.pane_id, session?.sessionId ?? null, session?.continuedFrom ?? null),
         sessionTitle: meta.desc?.title ?? null,
         firstPrompt: meta.desc?.firstPrompt ?? null,
         lastActiveAt,
@@ -318,6 +323,7 @@ async function doRefreshRoster() {
         pinnedSessions.delete(paneId);
         paneBindings.delete(paneId);
         statusSince.delete(paneId);
+        nsfw.forgetPane(paneId);
       }
       // /clear and pane churn leave dead transcript entries; a cold re-read
       // of a dozen heads/tails is cheap, so just drop the lot when it bloats
@@ -2380,6 +2386,18 @@ const server = http.createServer(async (req, res) => {
       // Management verbs the TUI has and the clients lacked (2026-10-20).
       // Rename mirrors what spawn does: the tab gets the text verbatim, the
       // agent the cleaned form — chipName() prefers the agent's label.
+      if (req.method === 'POST' && action === 'nsfw') {
+        const { on } = await readBody(req);
+        if (typeof on !== 'boolean') throw httpErr(400, 'on: true | false');
+        // the roster's own binding, so the flag lands on the session it shows
+        const session = lastSessions.get(paneId) ?? null;
+        await nsfw.set(paneId, session?.sessionId ?? null, session?.continuedFrom ?? null, on);
+        // a refresh already under way read the old flag: let it land, then go again
+        await refreshInFlight?.catch(() => {});
+        await refreshRoster();
+        return sendJson(res, 200, { ok: true, nsfw: on });
+      }
+
       if (req.method === 'POST' && action === 'rename') {
         const { name } = await readBody(req);
         const label = String(name ?? '').trim();

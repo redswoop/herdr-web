@@ -39,19 +39,26 @@ test('readouts are controls where the manifest has a verb; cwd opens the browser
   await expect(page.locator('.details-pop')).toHaveCount(0); // browsing closes the details
 });
 
-test('no manifest (grok): plain text, plain status chip', async ({ page }) => {
+test('no manifest (grok): plain text; the status chip holds only the picture blur', async ({ page }) => {
   await openAgent(page, 'w2:p1');
   await details(page);
   await expect(page.locator('.bar .status-line')).toBeVisible();
   await expect(page.locator('.bar .status-line button.ro')).toHaveCount(1); // cwd only
-  await expect(page.locator('.bar button.session-chip')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.locator('.bar button.session-chip').click();
+  await expect(page.locator('.session-pop .mode-row')).toHaveCount(1);
+  await expect(page.locator('.session-pop .veil-row')).toBeVisible();
 });
 
 test('working agent: every readout is off', async ({ page }) => {
   await openAgent(page, 'w1:p2');
   await details(page);
   await expect(page.locator('.bar .status-line button.ro').first()).toBeDisabled();
-  await expect(page.locator('.bar button.session-chip')).toBeDisabled();
+  // the chip still opens (the picture blur is wanted while it works); its verbs wait
+  await page.keyboard.press('Escape');
+  await page.locator('.bar button.session-chip').click();
+  await expect(page.locator('.session-pop .mode-row:not(.veil-row)').first()).toBeDisabled();
+  await expect(page.locator('.session-pop .veil-row')).toBeEnabled();
 });
 
 test('ctx → compact now; Enter fires it with the focus line', async ({ page }) => {
@@ -162,7 +169,7 @@ test('status chip: new · rewind · resume; new arms first (keep backs out), sec
   const chip = page.locator('.bar button.session-chip');
   await expect(chip).toBeEnabled();
   await chip.click();
-  await expect(page.locator('.session-pop .mode-row .mode-name')).toHaveText(['new', 'rewind', 'resume']);
+  await expect(page.locator('.session-pop .mode-row:not(.veil-row) .mode-name')).toHaveText(['new', 'rewind', 'resume']);
   await page.locator('.session-pop .mode-row', { hasText: 'new' }).click();
   const armed = page.locator('.session-pop .mode-row.armed');
   await expect(armed).toBeVisible();

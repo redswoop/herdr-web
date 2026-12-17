@@ -566,6 +566,16 @@ const server = http.createServer(async (req, res) => {
     const paneId = decodeURIComponent(seg[2]);
     const action = seg[3];
 
+    if (req.method === 'POST' && action === 'nsfw') {
+      const body = await readBody(req);
+      const a = roster.agents.find((x) => x.paneId === paneId);
+      if (!a) return sendJson(res, 404, { error: 'not found' });
+      a.nsfw = !!body.on;
+      roster.updatedAt = Date.now();
+      log.manage.push({ op: 'nsfw', paneId, on: a.nsfw });
+      broadcastRoster();
+      return sendJson(res, 200, { ok: true, nsfw: a.nsfw });
+    }
     if (req.method === 'POST' && (action === 'rename' || action === 'close')) {
       const body = await readBody(req);
       log.manage.push({ paneId, action, ...body });

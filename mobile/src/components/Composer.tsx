@@ -33,6 +33,7 @@ import { tick } from '../toast';
 import { asQuote, onComposerQuote } from '../compose-bus';
 import { useAutocorrect } from '../device-prefs';
 import { alpha, useStyles, useTheme, type Tokens } from '../theme';
+import { Veil } from '../veil';
 import { Icon } from './Icon';
 
 const KEYS = [
@@ -453,7 +454,9 @@ export function Composer({
           {atts.map((a) => (
             <View key={a.id} style={[styles.att, !a.path && styles.attUploading]}>
               {a.kind === 'image' ? (
-                <Image source={{ uri: a.uri }} style={styles.attImg} />
+                <Veil id={a.uri} style={styles.attImg} label={false}>
+                  <Image source={{ uri: a.uri }} style={styles.attImg} />
+                </Veil>
               ) : (
                 <View style={styles.attFile}>
                   <Icon name="file" size={20} color={t.colors.accent} />

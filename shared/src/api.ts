@@ -181,6 +181,8 @@ export function hostPath(path: string, host: string | null | undefined): string 
 export const renameAgent = (paneId: string, name: string) =>
   post(agentPath(paneId, 'rename'), { name });
 export const closeAgent = (paneId: string) => post(agentPath(paneId, 'close'), {});
+/** blur this session's pictures until tapped (sticky, server-side) */
+export const setNsfw = (paneId: string, on: boolean) => post(agentPath(paneId, 'nsfw'), { on });
 /** `/api/pane/<pane>/<action>`: panes as panes, agent in them or not. */
 const panePath = (paneId: string, action: string) => {
   const { local, host } = splitHost(paneId);

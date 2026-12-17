@@ -2032,3 +2032,42 @@ a.sig-item-label:hover { text-decoration: underline; }
 .arc-blocks { gap: 12px; padding: 2px 0; }
 .arc-blocks .fb-legend { gap: 3px 12px; }
 .arc-src { font-size: calc(11px * var(--fs)); }
+
+/* ---------- NSFW mode (veil.ts) ----------
+   Pictures and videos under .nsfw stay blurred until clicked. The blur scales
+   with how big the surface draws them: a radius that hides a 140px thumb
+   leaves a full-window picture readable. clip-path keeps the smear inside the
+   picture's own box (filter paints before the clip). */
+.nsfw { --veil-blur: 22px; }
+.nsfw .sent-thumbs.solo { --veil-blur: 34px; }
+.nsfw.file-viewer { --veil-blur: 44px; }
+.nsfw.lightbox { --veil-blur: 64px; }
+.nsfw .att { --veil-blur: 8px; }
+.nsfw :is(img, video):not(.unveiled) {
+  filter: blur(var(--veil-blur)) saturate(0.7);
+  clip-path: inset(0 round var(--r-sm, 4px));
+  cursor: pointer;
+}
+/* a blurred video is one click from clear, not from playing */
+.nsfw video:not(.unveiled)::-webkit-media-controls { display: none; }
+.status-line .veil-on, .details-chip .veil-on { color: var(--blocked); }
+/* !important: it lives under <body>, and the cyber skin's
+   `body > :not(...) { position: relative; z-index: 1 }` (0,5,1) would put it
+   in flow (a page-tall scrollbar) and under the lightbox */
+.veil-btn {
+  position: fixed !important; z-index: 60 !important;
+  padding: 2px 8px; border-radius: var(--r-sm, 4px);
+  border: 1px solid var(--hairline, rgba(255,255,255,.2));
+  background: rgba(0,0,0,.7); color: #fff;
+  font-size: 11px; font-weight: 600; line-height: 1.5; letter-spacing: .04em; cursor: pointer;
+}
+.veil-btn:active { transform: none; }
+.veil-btn[hidden] { display: none; }
+.veil-btn:hover { border-color: var(--blocked); color: var(--blocked); }
+.veil-again { font-size: calc(12px * var(--fs, 1)); letter-spacing: .04em; }
+.lb-top .veil-again {
+  margin-left: auto; margin-right: 8px; padding: 2px 10px; cursor: pointer; pointer-events: auto;
+  border-radius: var(--r-sm, 4px); border: 1px solid rgba(255,255,255,.25);
+  background: rgba(0,0,0,.5); color: #fff;
+}
+

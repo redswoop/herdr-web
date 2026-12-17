@@ -38,6 +38,7 @@ import {
   type TEvent,
 } from '@herdr/shared';
 import { alpha, mix, useStyles, useTheme, type Tokens } from '../theme';
+import { Veil } from '../veil';
 import { Icon } from './Icon';
 import { MdView, copy, mdIsWide } from './MdView';
 import { quoteIntoComposer } from '../compose-bus';
@@ -580,19 +581,20 @@ const SentFiles = memo(function SentFiles({
       {imgs.length > 0 && (
         <View style={styles.sentThumbs}>
           {imgs.map((f) => (
-            <Pressable
-              key={f}
-              onPress={() => onOpenFile(f)}
-              style={[styles.sentThumb, solo ? styles.sentSolo : styles.sentTile]}
-              accessibilityLabel={`open ${baseName(f)}`}
-            >
-              <Image
-                source={{ uri: fileRawUrl(f, null, host) }}
-                style={styles.sentImg}
-                resizeMode={solo ? 'contain' : 'cover'}
-                onError={() => setGone((g) => new Set(g).add(f))}
-              />
-            </Pressable>
+            <Veil key={f} id={f} style={[styles.sentThumb, solo ? styles.sentSolo : styles.sentTile]}>
+              <Pressable
+                onPress={() => onOpenFile(f)}
+                style={[styles.sentThumb, solo ? styles.sentSolo : styles.sentTile]}
+                accessibilityLabel={`open ${baseName(f)}`}
+              >
+                <Image
+                  source={{ uri: fileRawUrl(f, null, host) }}
+                  style={styles.sentImg}
+                  resizeMode={solo ? 'contain' : 'cover'}
+                  onError={() => setGone((g) => new Set(g).add(f))}
+                />
+              </Pressable>
+            </Veil>
           ))}
         </View>
       )}

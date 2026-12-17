@@ -40,6 +40,8 @@ import { flipTxEngine, twoFingerDoubleTap, useTxEngine } from '../../../src/tx-e
 import { Screen, StripeFill } from '../../../src/cyber';
 import { AlarmSweep } from '../../../src/cyber-fx';
 import { alpha, useStyles, type Tokens } from '../../../src/theme';
+import { usePaneNsfw } from '@herdr/shared/hooks/usePaneNsfw';
+import { reveil, VeilProvider } from '../../../src/veil';
 
 /** events to open with — about a dozen turns; the rest pages in from the top */
 const TAIL = 120;
@@ -53,6 +55,15 @@ export default function AgentScreen() {
   const paneId = decodeURIComponent(raw ?? '');
   const { roster, hosts } = useRoster();
   const agent = roster.agents.find((a) => a.paneId === paneId);
+  // NSFW mode: pictures hidden until tapped (src/veil.tsx)
+  const [veil, setVeil] = usePaneNsfw(paneId, agent);
+  const toggleVeil = useCallback(
+    (on: boolean) => {
+      if (on) reveil(); // turning it on hides what was revealed, too
+      void setVeil(on);
+    },
+    [setVeil],
+  );
   // this pane's own server, not the merged picture: one host being up says
   // nothing about another
   const connected = hostUp(hosts, hostOf(paneId));
@@ -368,8 +379,11 @@ export default function AgentScreen() {
 
   return (
     <Screen>
+    <VeilProvider value={veil}>
     <KeyboardAvoidingView style={styles.root} behavior="padding">
       <AgentHeader
+        nsfw={veil}
+        onNsfw={agent ? toggleVeil : undefined}
         paneId={paneId}
         agent={agent}
         status={status}
@@ -417,6 +431,7 @@ export default function AgentScreen() {
           onFlip={flipTxEngine}
           host={hostOf(paneId)}
           paneId={paneId}
+          nsfw={veil}
         />
       ) : (
         <View style={styles.root} onTouchStart={onFlipTouch}>
@@ -479,6 +494,7 @@ export default function AgentScreen() {
       />
       <Animated.View style={bottomInset} />
     </KeyboardAvoidingView>
+    </VeilProvider>
     </Screen>
   );
 }

@@ -44,6 +44,7 @@ import { MdList } from './MdView';
 import { AudioPlayer, VideoPlayer } from './MediaPlayer';
 import { splitPlain } from './segment';
 import { ZoomImage } from './ZoomImage';
+import { Veil } from '../veil';
 
 /** A text file as a list of SegText-sized runs, so a long one is never one
  *  mounted Text tree (see MdList for the markdown side of the same rule). */
@@ -360,7 +361,9 @@ export function FileViewer({
               // (and so stops) it, the neighbours are just their names
               <View style={[styles.videoPage, { width: winW, height: galleryH }]}>
                 {item === onPage ? (
-                  <VideoPlayer uri={fileRawUrl(item, null, host)} />
+                  <Veil again id={item} style={{ width: winW, height: galleryH }}>
+                    <VideoPlayer uri={fileRawUrl(item, null, host)} />
+                  </Veil>
                 ) : (
                   <View style={styles.videoNext}>
                     <Icon name="playArrow" size={28} color={t.colors.sub} />
@@ -371,12 +374,14 @@ export function FileViewer({
                 )}
               </View>
             ) : galleryH > 0 ? (
-              <ZoomImage
-                uri={fileRawUrl(item, null, host)}
-                width={winW}
-                height={galleryH}
-                onZoom={setZoomed}
-              />
+              <Veil again id={item} style={{ width: winW, height: galleryH }}>
+                <ZoomImage
+                  uri={fileRawUrl(item, null, host)}
+                  width={winW}
+                  height={galleryH}
+                  onZoom={setZoomed}
+                />
+              </Veil>
             ) : (
               <View style={{ width: winW, flex: 1 }} />
             )
@@ -462,19 +467,23 @@ export function FileViewer({
         )}
 
         {info?.kind === 'image' && !galleryActive && (
-          <ZoomImage
-            uri={fileRawUrl(info.path, null, host)}
-            width={winW - 28}
-            height={360}
-            onZoom={setZoomed}
-          />
+          <Veil again id={info.path} style={{ width: winW - 28, height: 360 }}>
+            <ZoomImage
+              uri={fileRawUrl(info.path, null, host)}
+              width={winW - 28}
+              height={360}
+              onZoom={setZoomed}
+            />
+          </Veil>
         )}
 
         {info?.kind === 'binary' && (
           <Text style={styles.empty}>binary file · {fmtSize(info.size)}</Text>
         )}
         {info?.kind === 'video' && !galleryActive && listedDir === galleryDir && (
-          <VideoPlayer uri={fileRawUrl(info.path, null, host)} />
+          <Veil again id={info.path} style={{ width: winW - 28, height: 220 }}>
+            <VideoPlayer uri={fileRawUrl(info.path, null, host)} />
+          </Veil>
         )}
         {info?.kind === 'audio' && (
           <AudioPlayer uri={fileRawUrl(info.path, null, host)} name={info.path.split('/').pop() || info.path} />

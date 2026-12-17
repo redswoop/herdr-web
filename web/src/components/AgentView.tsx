@@ -14,6 +14,8 @@ import {
   useKindCommands,
 } from '@herdr/shared';
 import { agentPath, errorOf, post } from '../api';
+import { usePaneNsfw } from '@herdr/shared/hooks/usePaneNsfw';
+import { reveil } from '../veil';
 import { useAgentSession } from '../hooks/useAgentSession';
 import { useBlockedContext } from '../hooks/useBlockedContext';
 import { WIDE, useMediaQuery } from '../hooks/useMediaQuery';
@@ -87,6 +89,15 @@ export function AgentView({
   const [naming, setNaming] = useState(false);
   const nameCancel = useRef(false);
   const commands = useKindCommands(agent?.agent, agent?.host);
+  // NSFW mode: pictures blurred until tapped (veil.ts)
+  const [veil, setVeil] = usePaneNsfw(paneId, agent);
+  const toggleVeil = useCallback(
+    (on: boolean) => {
+      if (on) reveil(); // turning it on hides what was lifted, too
+      void setVeil(on);
+    },
+    [setVeil],
+  );
   // model · effort · context, off the newest assistant record
   const readout = useMemo(() => sessionReadout(items), [items]);
   // live TUI mirror opened by hand: the blocked banner's "view screen", or
@@ -427,7 +438,7 @@ export function AgentView({
   const wide = useMediaQuery(WIDE);
 
   const main = (
-      <div className="view">
+      <div className={`view ${veil ? 'nsfw' : ''}`}>
         <header className="bar">
         <button className="ghost back" aria-label="back" onClick={onBack}>
           ←
@@ -491,6 +502,7 @@ export function AgentView({
               {readout.ctx != null && (
                 <span className={`details-ctx ${ctxHeat(readout) ?? ''}`}>{fmtTokens(readout.ctx)}</span>
               )}
+              {agent.nsfw && <span className="details-veil veil-on">nsfw</span>}
             </button>
             <Pop open={detailsOpen} onClose={closeDetails} anchor={detailsRef} align="right" className="details-pop">
               <StatusLine
@@ -521,6 +533,8 @@ export function AgentView({
           status={status}
           commands={commands}
           disabled={status === 'working' || blocked || rewindBusy}
+          nsfw={veil}
+          onNsfw={agent ? toggleVeil : undefined}
           onSend={(text) => sendFromComposer(text)}
           onPanel={(ui) => {
             if (ui === 'rewind') void openRewind();
@@ -635,6 +649,7 @@ export function AgentView({
       path={file}
       cwd={agent?.cwd ?? null}
       docked={wide && dock}
+      veil={veil}
       history={fileHist}
       onClose={() => {
         location.hash = `#/agent/${encodeURIComponent(paneId)}`;

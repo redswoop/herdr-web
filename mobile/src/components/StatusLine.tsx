@@ -44,6 +44,8 @@ export function StatusLine({
   style,
   session,
   onSessionClose,
+  nsfw,
+  onNsfw,
   onSend,
   onPanel,
   onOpenDir,
@@ -57,6 +59,9 @@ export function StatusLine({
   /** the status pill was tapped: show the lifecycle sheet */
   session: boolean;
   onSessionClose: () => void;
+  /** NSFW mode for this session, and its switch (a row in the session sheet) */
+  nsfw?: boolean;
+  onNsfw?: (on: boolean) => void;
   onSend: (text: string) => Promise<void> | void;
   onPanel: (ui: NonNullable<KindCommand['ui']>) => void;
   onOpenDir: (path: string) => void;
@@ -141,6 +146,9 @@ export function StatusLine({
     const cwd = agent.cwd;
     segs.push({ key: 'cwd', text: shortPath(cwd), on: () => onOpenDir(cwd) });
   }
+
+  // a state, not a control: turning it off is two taps behind the status pill
+  if (agent.nsfw) segs.push({ key: 'nsfw', text: 'nsfw', color: t.colors.blocked });
 
   const picker = pop === 'effort' ? effort : pop === 'model' ? model : null;
   const cur = picker ? currentValue(picker, readout) : null;
@@ -247,7 +255,8 @@ export function StatusLine({
                     </Pressable>
                   </View>
                 ) : (
-                  <Pressable key={cmd.verb} style={styles.pick} onPress={() => void runVerb(cmd)} accessibilityLabel={cmd.label}>
+                  // the sheet opens while the agent works (for the picture blur); the verbs wait
+                  <Pressable key={cmd.verb} style={[styles.pick, disabled && styles.pressed]} disabled={disabled} onPress={() => void runVerb(cmd)} accessibilityLabel={cmd.label}>
                     <View style={styles.pickMark} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.pickName}>{cmd.label}</Text>
@@ -255,6 +264,26 @@ export function StatusLine({
                     </View>
                   </Pressable>
                 ),
+              )}
+              {onNsfw && (
+                <Pressable
+                  style={styles.pick}
+                  onPress={() => {
+                    close();
+                    onNsfw(!nsfw);
+                  }}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: !!nsfw }}
+                  accessibilityLabel="blur pictures"
+                >
+                  <View style={[styles.pickMark, nsfw && styles.pickMarkOn]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.pickName, nsfw && styles.pickNameOn]}>blur pictures</Text>
+                    <Text style={styles.pickDesc}>
+                      {nsfw ? 'on · tap a picture to see it · tap here to turn off' : 'NSFW mode: pictures stay hidden until tapped'}
+                    </Text>
+                  </View>
+                </Pressable>
               )}
             </View>
           )}

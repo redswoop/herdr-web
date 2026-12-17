@@ -31,6 +31,9 @@ export interface Agent {
   sessionId: string | null;
   /** a parked claude: the session the pane was parked from (still its own — not resumable elsewhere) */
   continuedFrom?: string | null;
+  /** pictures in this session stay blurred until tapped. Kept on the server
+   *  per session and carried forward when the pane moves to a new one. */
+  nsfw?: boolean;
   /** the harness's own session title (claude ai-title, grok generated_title, pi name) */
   sessionTitle?: string | null;
   /** first user prompt, truncated — the description of last resort */
