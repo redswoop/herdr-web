@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { agentPath, describeError, errorOf, post } from '../api';
+import { useAutosize } from '../hooks/useAutosize';
 import type { RestoredDraft } from '../types';
 
 /** `path` is the server-side file; null while the upload is in flight. */
@@ -95,6 +96,7 @@ export function Composer({
   const [text, setTextState] = useState(() => localStorage.getItem(textKey(paneId)) ?? '');
   const [atts, setAtts] = useState<Attachment[]>(() => loadAtts(paneId));
   const taRef = useRef<HTMLTextAreaElement>(null);
+  useAutosize(taRef, text);
   const fileRef = useRef<HTMLInputElement>(null);
   const paneRef = useRef(paneId);
   paneRef.current = paneId;
@@ -121,7 +123,6 @@ export function Composer({
     prevPane.current = paneId;
     setTextState(localStorage.getItem(textKey(paneId)) ?? '');
     setAtts(loadAtts(paneId));
-    requestAnimationFrame(grow);
   }, [paneId]);
 
   const hasText = !!text.trim();
@@ -173,13 +174,6 @@ export function Composer({
     });
   };
 
-  const grow = () => {
-    const ta = taRef.current;
-    if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, innerHeight * 0.3)}px`;
-  };
-
   // a stopped prompt comes back filled + select-all'd (URL-bar style: typing
   // replaces it, tapping in edits it) — unless a new draft is already typed
   useEffect(() => {
@@ -190,7 +184,6 @@ export function Composer({
       return next;
     });
     requestAnimationFrame(() => {
-      grow();
       const ta = taRef.current;
       if (ta && ta.value === restoredDraft.text) {
         ta.focus();
@@ -206,7 +199,6 @@ export function Composer({
     const pane = paneId;
     setText('');
     mutateAtts(pane, () => []);
-    requestAnimationFrame(grow);
     // a slash command means a TUI dialog is coming — on touch devices, drop
     // the phone keyboard so the key strip and screen mirror aren't buried
     // behind it (desktop keeps focus for the next keystroke)
@@ -339,10 +331,7 @@ export function Composer({
             autoComplete="off"
             enterKeyHint="enter"
             value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              grow();
-            }}
+            onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               // desktop: Enter sends, Shift+Enter breaks a line. Touch: the
               // on-screen return key just inserts a newline — prompts are
@@ -370,7 +359,6 @@ export function Composer({
               onMouseDown={(e) => e.preventDefault() /* keep the textarea focused */}
               onClick={() => {
                 setText('');
-                requestAnimationFrame(grow);
                 taRef.current?.focus();
               }}
             >

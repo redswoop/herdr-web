@@ -21,6 +21,8 @@ import { PaneView } from './PaneView';
 /** a pane smaller than this is not worth having: show one pane instead */
 export const MIN_W = 380;
 export const MIN_H = 280;
+/** least room for a file viewer docked beside the chat; under it the viewer covers the page, as on a phone */
+const MIN_DOCK = MIN_W + 300;
 
 type Box = { x: number; y: number; w: number; h: number };
 type Weights = Record<string, number[]>;
@@ -240,6 +242,7 @@ export function Columns({
               active={active}
               file={active ? file : null}
               solo={!multi}
+              dock={size.w >= MIN_DOCK}
               signals={signals}
               roster={roster}
               act={act}

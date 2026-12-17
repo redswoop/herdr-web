@@ -1,6 +1,29 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useAutosize } from '../hooks/useAutosize';
 import type { AnswerBody, BlockedCtx } from '../types';
 import { md } from '../md';
+
+/** the free-text answer: two lines to start, as tall as what you write */
+function AnswerField({ value, onChange, placeholder, disabled }: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  disabled: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useAutosize(ref, value);
+  return (
+    <textarea
+      ref={ref}
+      className="plan-fb"
+      rows={2}
+      value={value}
+      placeholder={placeholder}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
 
 /**
  * Tappable options for whatever the agent is blocked on. `onAnswer` resolves
@@ -119,14 +142,7 @@ export function BlockedCard({
             )}
           {hasInput && (
             <>
-              <textarea
-                className="plan-fb"
-                placeholder="type your own answer…"
-                rows={2}
-                value={fb}
-                disabled={busy !== null}
-                onChange={(e) => setFb(e.target.value)}
-              />
+              <AnswerField placeholder="type your own answer…" value={fb} onChange={setFb} disabled={busy !== null} />
               <button
                 className={`option ${busy === 'fb' ? 'busy' : ''}`}
                 disabled={busy !== null || !fb.trim()}
@@ -181,13 +197,11 @@ export function BlockedCard({
               String(o.n),
             ),
           )}
-          <textarea
-            className="plan-fb"
+          <AnswerField
             placeholder={grok ? 'tell grok what to change…' : 'tell claude what to change…'}
-            rows={2}
             value={fb}
+            onChange={setFb}
             disabled={busy !== null}
-            onChange={(e) => setFb(e.target.value)}
           />
           <button
             className={`option deny ${busy === 'fb' ? 'busy' : ''}`}

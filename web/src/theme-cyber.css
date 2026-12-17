@@ -17,6 +17,7 @@
   --r-sm: var(--radius);
   --r-md: var(--radius);
   --r-lg: var(--radius);
+  scrollbar-color: color-mix(in srgb, var(--live) 45%, transparent) transparent;
 
 
   /* surfaces read as translucent HUD glass over a faint grid */
@@ -27,7 +28,6 @@
       color-mix(in srgb, var(--surface) 88%, transparent);
     border-right-color: color-mix(in srgb, var(--chrome) 25%, transparent);
   }
-  & .scroll { scrollbar-color: color-mix(in srgb, var(--live) 45%, transparent) transparent; }
 
   /* ---------- top bar ---------- */
   & .bar {
@@ -248,6 +248,7 @@
     padding-top: 22px;
     background:
       repeating-linear-gradient(-45deg, var(--alarm) 0 10px, #000 10px 20px) top / 100% 7px no-repeat,
+      var(--brackets),
       linear-gradient(color-mix(in srgb, var(--alarm) 10%, transparent), transparent 120px),
       var(--surface);
     box-shadow: 0 -12px 40px -12px color-mix(in srgb, var(--alarm) 60%, transparent);
@@ -318,11 +319,18 @@
     border: 0;
     border-top: 2px solid var(--chrome);
     background:
+      var(--brackets),
       linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
       linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 24px 24px,
       var(--surface);
   }
-  & .modal.launcher .nc-foot { background: var(--surface); }
+  /* the footer sticks over the modal's bottom-right bracket, so it draws its own */
+  & .modal.launcher .nc-foot {
+    background:
+      linear-gradient(var(--chrome), var(--chrome)) bottom right / 16px 2px no-repeat,
+      linear-gradient(var(--chrome), var(--chrome)) bottom right / 2px 16px no-repeat,
+      var(--surface);
+  }
   & .field > span, & .dest-sec, & .step-detail-label { font-family: var(--mono); font-weight: 400; letter-spacing: 0.16em; color: var(--chrome); opacity: 0.85; }
   & .field > .field-hint, & .field-hint { color: var(--sub); opacity: 1; letter-spacing: 0; font-family: var(--body); }
   & .field input, & .field select, & .nc-filter, & .file-path, & .dest-branch, & .token-card input {
@@ -392,7 +400,21 @@
 
   /* HUD corner brackets on the framed surfaces */
   & .ov-card, & .modal, & .blocked-card { position: relative; }
-  & .ov-card::after, & .modal::after, & .blocked-card::after {
+  /* these two scroll, and anything inside a scroller (a pseudo-element too)
+     leaves with the content: their brackets are part of the background */
+  & .modal, & .blocked-card {
+    --b: var(--chrome); --bt: 0px;
+    --spill: color-mix(in srgb, var(--b) 40%, transparent), transparent;
+    --brackets:
+      linear-gradient(var(--b), var(--b)) left 0 top var(--bt) / 16px 2px no-repeat,
+      linear-gradient(var(--b), var(--b)) left 0 top var(--bt) / 2px 16px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom right / 16px 2px no-repeat,
+      linear-gradient(var(--b), var(--b)) bottom right / 2px 16px no-repeat,
+      radial-gradient(circle 28px at 0 0, var(--spill)) left 0 top var(--bt) / 30px 30px no-repeat,
+      radial-gradient(circle 28px at 100% 100%, var(--spill)) bottom right / 30px 30px no-repeat;
+  }
+  & .blocked-card { --b: var(--alarm); --bt: 7px; }
+  & .ov-card::after {
     content: "";
     position: absolute; inset: 0;
     pointer-events: none;
@@ -404,7 +426,6 @@
       linear-gradient(var(--b), var(--b)) bottom right / 2px 16px no-repeat;
     filter: drop-shadow(0 0 4px var(--b));
   }
-  & .blocked-card::after { --b: var(--alarm); top: 7px; }
 
   /* rows wipe in like a HUD painting itself, staggered */
   & .session, & .ov-card, & .msg.assistant, & .activity { animation: cy-wipe 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
@@ -480,7 +501,7 @@
   }
   & .session.active .title { color: color-mix(in srgb, var(--text) 60%, #fff); }
   & .home-toggle button.on { box-shadow: 0 0 14px color-mix(in srgb, var(--live) 55%, transparent); }
-  & .ov-card::after, & .modal::after, & .blocked-card::after { filter: drop-shadow(0 0 3px var(--b)) drop-shadow(0 0 10px var(--b)); }
+  & .ov-card::after { filter: drop-shadow(0 0 3px var(--b)) drop-shadow(0 0 10px var(--b)); }
   & .ov-card { box-shadow: inset 0 1px 30px -12px color-mix(in srgb, var(--chrome) 35%, transparent); }
   & .send:not(:disabled):not(.stop) { box-shadow: none; }
 }

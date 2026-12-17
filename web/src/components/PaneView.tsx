@@ -25,6 +25,7 @@ export function PaneView({
   active,
   file,
   solo,
+  dock,
   signals,
   roster,
   act,
@@ -39,6 +40,8 @@ export function PaneView({
   active: boolean;
   file: string | null;
   solo: boolean;
+  /** wide enough to dock a file viewer beside the chat */
+  dock: boolean;
   signals?: SignalSnapshot;
   roster: Roster;
   act?: (key: string, action: string) => Promise<unknown>;
@@ -114,7 +117,7 @@ export function PaneView({
   );
 
   if (mode === 'html') {
-    return <AgentView paneId={paneId} agent={pane} file={file} solo={solo} signals={signals} roster={roster} act={act} onBack={onBack} tools={tools} />;
+    return <AgentView paneId={paneId} agent={pane} file={file} solo={solo} dock={dock} signals={signals} roster={roster} act={act} onBack={onBack} tools={tools} />;
   }
   const name = pane ? chipName(pane) : 'terminal';
   return (

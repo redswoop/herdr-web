@@ -45,6 +45,7 @@ export function AgentView({
   roster,
   act,
   solo = true,
+  dock = true,
   tools,
 }: {
   /** the route's pane id — the stable identity. `agent` is roster metadata
@@ -61,6 +62,8 @@ export function AgentView({
   onBack: () => void;
   /** false = one of several chats side by side (Columns): no tracker rail */
   solo?: boolean;
+  /** false = no room beside the chat for an open file: the viewer covers the page */
+  dock?: boolean;
   /** pane-level controls for the end of the header (PaneView: HTML/TUI, splits) */
   tools?: ReactNode;
 }) {
@@ -547,7 +550,7 @@ export function AgentView({
       </header>
       {signals && act && (() => {
         const rows = attentionRows(signals, roster ?? null, { paneId });
-        return rows.length ? <div className="attention in-chat">{rows.map((r) => <AttentionRow key={r.key} row={r} act={act} compact />)}</div> : null;
+        return rows.length ? <div className="arows in-chat">{rows.map((r) => <AttentionRow key={r.key} row={r} act={act} compact />)}</div> : null;
       })()}
 
       {blocked && (
@@ -631,7 +634,7 @@ export function AgentView({
     <FileViewer
       path={file}
       cwd={agent?.cwd ?? null}
-      docked={wide}
+      docked={wide && dock}
       history={fileHist}
       onClose={() => {
         location.hash = `#/agent/${encodeURIComponent(paneId)}`;
@@ -643,12 +646,12 @@ export function AgentView({
     />
   );
 
-  // wide + file open → resizable split; otherwise the viewer (if any) is a
+  // room + file open → resizable split; otherwise the viewer (if any) is a
   // fixed full-screen overlay and needs no layout slot
-  if (wide && viewer) {
+  if (wide && dock && viewer) {
     return (
       <Split id="file" className="view-split">
-        <SplitPane id="transcript" minSize="35%">{main}</SplitPane>
+        <SplitPane id="transcript" minSize={320}>{main}</SplitPane>
         <SplitHandle />
         <SplitPane id="viewer" defaultSize="44%" minSize={300} maxSize="70%">{viewer}</SplitPane>
       </Split>
