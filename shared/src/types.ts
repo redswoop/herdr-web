@@ -345,8 +345,9 @@ export interface AnswerBody {
   option?: number;
   /** type into the menu's free-text row and Enter (plan reject-with-feedback) */
   feedback?: string;
-  /** the permission prompt this answer is for (BlockedCtx.prompt): the server
-   *  409s when a different one is on screen by the time the tap lands */
+  /** the prompt this answer is for (BlockedCtx.prompt): the server 409s
+   *  (`stale: true`) when a different one is on screen by the time the tap
+   *  lands — a second tap on question 1's card must not answer question 2 */
   prompt?: string;
   /** multi-select ask: commit the ticked boxes — walks ❯ onto the TUI's
    *  Submit row, Enters, and clears the "Review your answers" confirm */
@@ -399,6 +400,8 @@ export type BlockedCtx =
       question: string;
       detail: string;
       options: MenuOption[];
+      /** identity of this question; echo it in AnswerBody.prompt */
+      prompt?: string;
       /** 'ask' = AskUserQuestion drawn on screen; it has a free-text row */
       form?: 'ask';
       /** unnumbered cursor menu (claude's folder-trust prompt): digits do

@@ -321,9 +321,16 @@ export default function AgentScreen() {
   }, [items, working]);
 
   const onAnswer = async (body: AnswerBody) => {
-    // a permission card names its prompt, so a stale card can't approve the next one
-    const r = await post(agentPath(paneId, 'answer'), ctx?.kind === 'permission' && ctx.prompt ? { ...body, prompt: ctx.prompt } : body);
+    // a card names its prompt, so a stale one can't answer whatever came next
+    const named = ctx && 'prompt' in ctx && ctx.prompt ? ctx.prompt : null;
+    const r = await post(agentPath(paneId, 'answer'), named ? { ...body, prompt: named } : body);
     if (r.status === 409) {
+      // the card was behind the screen (a second tap after the form moved
+      // on): nothing was sent, so just draw the card that is up now
+      if ((await r.json().catch(() => null))?.stale) {
+        refresh();
+        return false;
+      }
       setKeysForced(true);
       getPlatform().notifyError('The screen changed — showing raw keys instead.');
       return false;

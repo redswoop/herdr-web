@@ -1012,6 +1012,14 @@ async function blockedContext(paneId) {
 // pending tool call and hold still, where plan/ask text is re-derived from
 // several places and a false "screen changed" there would cost more than it saves.
 function promptOf(ctx) {
+  // a menu is named by its tab row and question, not its options: the cursor
+  // and a multi-select's boxes move under the same card. On a several-question
+  // form the card for question 1 is still on the client for a beat after its
+  // answer lands, and a second tap would answer question 2 unseen.
+  if (ctx?.kind === 'menu' || ctx?.kind === 'plan') {
+    const name = `${ctx.header ?? ''}\n${ctx.question ?? ''}`.replace(/[ \t]+/g, ' ');
+    return `${ctx.kind}:${createHash('sha1').update(name).digest('hex').slice(0, 12)}`;
+  }
   if (ctx?.kind !== 'permission') return null;
   const detail = String(ctx.detail ?? '').replace(/\s+/g, ' ').trim().slice(0, 400);
   return `perm:${createHash('sha1').update(`${ctx.tool ?? ''}\n${detail}`).digest('hex').slice(0, 12)}`;
@@ -2324,10 +2332,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && action === 'answer') return await onePerPane(paneId, async () => {
         const { keys, expect, option, feedback, submit, prompt } = await readBody(req);
         const kind = roster.agents.find((x) => x.paneId === paneId)?.agent;
-        // the card was drawn for one permission prompt: refuse if another is up now
+        // the card was drawn for one prompt (a permission, a question of a
+        // form): refuse if another is up now. `stale` tells the client its
+        // card is merely behind — redraw it, the raw keys aren't needed.
         if (typeof prompt === 'string' && prompt) {
           const now = await blockedContext(paneId).catch(() => null);
-          if (now?.prompt !== prompt) return sendJson(res, 409, { error: 'screen changed', screen: await readScreen(paneId) });
+          if (now?.prompt !== prompt) return sendJson(res, 409, { error: 'screen changed', stale: true, screen: await readScreen(paneId) });
         }
         if (submit !== undefined) {
           if (submit !== true) throw httpErr(400, 'submit: true');
