@@ -7,7 +7,7 @@ test('the HERD mark goes back to the overview', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'wide', 'phone: the sidebar is off-screen while a pane is open');
   await openAgent(page, 'w1:p1');
   await expect(page.locator('.detail .overview')).toHaveCount(0);
-  await page.getByRole('navigation').getByRole('button', { name: 'overview', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'herd: overview', exact: true }).click();
   await expect(page).toHaveURL(/\/#?$/);
   await expect(page.locator('.detail .overview')).toBeVisible();
   await expect(page.locator('.detail .view')).toHaveCount(0);
