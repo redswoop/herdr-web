@@ -12,6 +12,7 @@ import {
   fmtDur,
   fmtTok,
   isImagePath,
+  liveStep,
   stepFile,
   stepLabel,
   stepSummary,
@@ -333,6 +334,18 @@ const AskedRow = memo(function AskedRow({ node }: { node: Asked }) {
 
 /* ---------- activity group ---------- */
 
+/** Wall clock at 1s while `on`; a finished group never ticks. */
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
 const ActivityGroup = memo(function ActivityGroup({
   node,
   live,
@@ -355,9 +368,10 @@ const ActivityGroup = memo(function ActivityGroup({
     .map(([n, c]) => (c > 1 ? `${n} ×${c}` : n))
     .join(' · ');
 
-  const last = node.steps[node.steps.length - 1];
-  const runningName =
-    last?.type === 'tool' && last.result === null ? stepLabel(last.name) : 'thinking';
+  // live: the step in flight and a clock counting up from when it began
+  const running = live ? liveStep(node) : null;
+  const now = useNow(running?.since != null);
+  const ran = running?.since != null ? Math.max(0, now - running.since) : null;
 
   const dur =
     node.startAt > EPOCH_MS && node.endAt > node.startAt ? node.endAt - node.startAt : null;
@@ -370,16 +384,20 @@ const ActivityGroup = memo(function ActivityGroup({
     <div className={`activity ${open ? 'open' : ''}`}>
       <button className="act-head" onClick={() => setOpen((o) => !o)}>
         <span className="chev">▸</span>
-        {live ? (
+        {running ? (
           <>
             <span className="live-dot" />
-            <span className="act-count">{runningName}…</span>
+            <span className="act-count">{running.name}…</span>
+            {(running.gist || names) && <span className="act-names">{running.gist || names}</span>}
+            {ran !== null && ran >= 1000 && <span className="act-dur">{fmtDur(ran)}</span>}
           </>
         ) : (
-          <span className="act-count">{count}</span>
+          <>
+            <span className="act-count">{count}</span>
+            {names && <span className="act-names">{names}</span>}
+            {dur !== null && dur >= 1000 && <span className="act-dur">{fmtDur(dur)}</span>}
+          </>
         )}
-        {names && <span className="act-names">{names}</span>}
-        {dur !== null && dur >= 1000 && <span className="act-dur">{fmtDur(dur)}</span>}
       </button>
       {open && (
         <div className="act-steps">

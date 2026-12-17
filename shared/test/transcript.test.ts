@@ -1,8 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { answerAsked, buildNodes, fmtDur, fmtTok, stepFile, stepLabel, stepSummary, turnTexts, type Asked } from '../src/transcript';
+import { answerAsked, buildNodes, fmtDur, fmtTok, liveStep, stepFile, stepLabel, stepSummary, turnTexts, type Asked } from '../src/transcript';
 import type { Item, TEvent } from '../src/types';
 
 describe('buildNodes', () => {
+  // 2026-12-14: a 5-minute Bash sat under "Bash… 25s" — the span between the
+  // group's first and last records, frozen the moment the call was written
+  it('a running group names the step in flight and when it began', () => {
+    const ev = (key: number, e: TEvent): Item => ({ type: 'event', ev: e, key, at: 1e12 + key * 1000 });
+    const live = (items: Item[]) => {
+      const g = buildNodes(items, true).at(-1)!;
+      if (g.type !== 'group') throw new Error('no group at the tail');
+      return liveStep(g);
+    };
+    const grep = [
+      ev(1, { kind: 'user', text: 'yes' }),
+      ev(2, { kind: 'tool_use', name: 'Bash', text: '', id: 'a', input: { command: 'grep -rn x deck' } }),
+      ev(3, { kind: 'tool_result', text: 'deck/a.py:1', id: 'a' }),
+    ];
+    // between steps: counting from the last record
+    expect(live(grep)).toEqual({ name: 'thinking', gist: '', since: 1e12 + 3000 });
+    // the agent's own description beats the first line of a heredoc
+    const roll = ev(28, { kind: 'tool_use', name: 'Bash', text: '', id: 'b', input: { command: "cat > r.py <<'EOF'\nimport json", description: 'Testing three ways of saying nobody speaks' } });
+    expect(live([...grep, roll])).toEqual({ name: 'Bash', gist: 'Testing three ways of saying nobody speaks', since: 1e12 + 28000 });
+    // parallel calls: the one still out, not the one that answered last
+    const pair = [
+      ev(30, { kind: 'tool_use', name: 'Read', text: '', id: 'c', input: { file_path: '/a/b/slow.py' } }),
+      ev(31, { kind: 'tool_use', name: 'Read', text: '', id: 'd', input: { file_path: '/a/b/fast.py' } }),
+      ev(32, { kind: 'tool_result', text: 'ok', id: 'd' }),
+    ];
+    expect(live([ev(29, { kind: 'user', text: 'go' }), ...pair])).toMatchObject({ name: 'Read', gist: 'b/slow.py', since: 1e12 + 30000 });
+    // no ids (results are their own steps): the call before a result is not "still out"
+    expect(live([ev(40, { kind: 'user', text: 'go' }), ev(41, { kind: 'tool_use', name: 'bash', text: 'ls' }), ev(42, { kind: 'tool_result', text: 'a b' })]).name).toBe('thinking');
+  });
+
   // pi: a tool that returned pictures, a prompt with a paste (lib/media.js
   // turned the inline base64 into paths)
   it('inline pictures become a thumbnail card where they happened', () => {

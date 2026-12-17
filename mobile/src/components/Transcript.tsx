@@ -21,6 +21,7 @@ import {
   baseName,
   buildNodes,
   isImagePath,
+  liveStep,
   turnTexts,
   clip,
   firstLine,
@@ -408,8 +409,17 @@ function ActivityGroup({
     .slice(0, 3)
     .map(([n, c]) => (c > 1 ? `${n} ×${c}` : n))
     .join(' · ');
-  const last = node.steps[node.steps.length - 1];
-  const runningName = last?.type === 'tool' && last.result === null ? last.name : 'thinking';
+  // live: the step in flight and a clock counting up from when it began
+  const running = live ? liveStep(node) : null;
+  const since = running?.since ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (since === null) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  const ran = since !== null ? Math.max(0, now - since) : null;
   const dur =
     node.startAt > EPOCH_MS && node.endAt > node.startAt ? node.endAt - node.startAt : null;
   const count = tools.length
@@ -425,16 +435,22 @@ function ActivityGroup({
           color={t.colors.sub}
           style={styles.chev}
         />
-        {live ? (
+        {running ? (
           <>
             <View style={styles.liveDot} />
-            <Text style={styles.actCount}>{runningName}…</Text>
+            <Text style={styles.actCount}>{running.name}…</Text>
+            {!!(running.gist || names) && (
+              <Text style={styles.actNames} numberOfLines={1}>{running.gist || names}</Text>
+            )}
+            {ran !== null && ran >= 1000 && <Text style={styles.actDur}>{fmtDur(ran)}</Text>}
           </>
         ) : (
-          <Text style={styles.actCount}>{count}</Text>
+          <>
+            <Text style={styles.actCount}>{count}</Text>
+            {!!names && <Text style={styles.actNames} numberOfLines={1}>{names}</Text>}
+            {dur !== null && dur >= 1000 && <Text style={styles.actDur}>{fmtDur(dur)}</Text>}
+          </>
         )}
-        {!!names && <Text style={styles.actNames} numberOfLines={1}>{names}</Text>}
-        {dur !== null && dur >= 1000 && <Text style={styles.actDur}>{fmtDur(dur)}</Text>}
       </Pressable>
       {open &&
         node.steps.map((s) => <StepRow key={s.key} step={s} onOpenFile={onOpenFile} />)}

@@ -5,7 +5,7 @@ export const EPOCH_MS = 1e12;
 
 export type Step =
   | { type: 'thought'; key: number; text: string }
-  | { type: 'tool'; key: number; name: string; id?: string; input: unknown; args: string; result: string | null }
+  | { type: 'tool'; key: number; name: string; id?: string; input: unknown; args: string; result: string | null; at: number }
   | { type: 'result'; key: number; text: string };
 
 export type Node =
@@ -207,6 +207,7 @@ export function buildNodes(items: Item[], working: boolean): Node[] {
           input: e.input,
           args: e.text,
           result: null,
+          at: it.at,
         });
       } else group.steps.push({ type: 'result', key, text: e.text });
       pushPics(e, key);
@@ -389,6 +390,37 @@ export function stepLabel(name: string): string {
   const m = name.match(/^mcp__(.+?)__(.+)$/);
   if (!m) return name;
   return `${m[1].replace(/^claude_ai_/, '').replace(/_/g, ' ')} · ${m[2]}`;
+}
+
+/**
+ * What a group that is still running says in its head: the step in flight, in
+ * the agent's own words where it gave some (a Bash `description` is the line
+ * the TUI prints above the command), and when that step began, so the head
+ * can count up from there. The head used to show the first-to-last-record
+ * span, which stops moving the moment a call is written: a 5-minute Bash sat
+ * under "Bash… 25s" and read as finished (2026-12-14).
+ */
+export function liveStep(node: Node & { type: 'group' }): { name: string; gist: string; since: number | null } {
+  // the newest call still out. Only the trailing run of calls counts
+  // (parallel calls answer in any order); a harness that writes results as
+  // their own steps, without ids, never marks a call answered
+  let last: (Step & { type: 'tool' }) | null = null;
+  for (let k = node.steps.length - 1; k >= 0 && !last; k--) {
+    const s = node.steps[k];
+    if (s.type !== 'tool') break;
+    if (s.result === null) last = s;
+  }
+  if (last) {
+    const i = last.input && typeof last.input === 'object' ? (last.input as Record<string, unknown>) : {};
+    const said = typeof i.description === 'string' ? firstLine(i.description) : '';
+    return {
+      name: stepLabel(last.name),
+      gist: said || stepSummary(last.name, last.input, last.args),
+      since: last.at > EPOCH_MS ? last.at : null,
+    };
+  }
+  // between steps: the model is composing; count from the last record
+  return { name: 'thinking', gist: '', since: node.endAt > EPOCH_MS ? node.endAt : null };
 }
 
 export function fmtDur(ms: number): string {
